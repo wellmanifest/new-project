@@ -1,0 +1,91 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-490",
+  "summary": "Seed delivery contract scaffold when required by manifest",
+  "workstream": "governance",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P1",
+    "origin": "regression"
+  },
+  "allowedPaths": [
+    "project/ticket-490/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "project/new-ticket.sh",
+    "tests/fresh-ticket-delivery-contract.test.sh",
+    "tests/fresh_ticket_delivery_contract_test.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "a28685ac0140eefea5b96d9a0ce2ef9ecd125f74",
+    "targetBranch": "main",
+    "outcome": "Seed a schema-valid delivery contract scaffold in project/new-ticket.sh whenever manifest.delivery.requiredForImplementation is true, preventing immediate GOV-DELIVERY-001 failures on fresh tickets (Fixes #696).",
+    "nonGoals": [
+      "Do not weaken GOV-DELIVERY-001 or GOV-ARCHITECTURE-001 enforcement",
+      "Do not modify governance_check.py or sqlite allocation behavior"
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 20,
+    "budgets": {
+      "maxAffectedComponents": 2,
+      "maxImplementationFiles": 3,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Seed intent.delivery inside project/new-ticket.sh after scope resolution and before Ticket Radar and lease planHash hashing, mapping declared non-governance allowedPaths to an initial component or an unscoped placeholder when no paths are passed.",
+      "components": [
+        {
+          "name": "allocator",
+          "paths": [
+            "project/new-ticket.sh"
+          ]
+        },
+        {
+          "name": "tests",
+          "paths": [
+            "tests/fresh-ticket-delivery-contract.test.sh",
+            "tests/fresh_ticket_delivery_contract_test.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Restore accepted base a28685ac0140eefea5b96d9a0ce2ef9ecd125f74 or revert PR; no persistent state schema is altered."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "bash tests/fresh-ticket-delivery-contract.test.sh",
+          "bash tests/governance-scripts.test.sh",
+          "bash tests/ticket-allocation-worktree.test.sh"
+        ],
+        "evidence": "Fresh ticket allocation tests and existing allocator/script suites pass."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "python3 scripts/governance_check.py --root . --manifest governance/manifest.hub.json --work-classification governance/work-classification.dsl.json --actor ci --base a28685ac0140eefea5b96d9a0ce2ef9ecd125f74 --head HEAD",
+          "./project/governance-check.sh"
+        ],
+        "evidence": "Governance gate passes with zero findings."
+      }
+    ]
+  }
+}

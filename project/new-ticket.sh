@@ -1163,6 +1163,115 @@ PYBOOT
   fi
 fi
 
+if [[ -z "$STANDARD_ADOPTION_PLAN" && -n "${base_sha:-}" ]]; then
+  # When manifest.delivery.requiredForImplementation is enabled, omitting the
+  # delivery key forces every newly allocated ticket into GOV-DELIVERY-001 before
+  # any implementation diff can be validated. Seed a bounded, schema-valid
+  # delivery scaffold from allocation inputs before lease planHash computation.
+  python3 -B - "$ticket_dir/intent.json" "$GOVERNANCE_MANIFEST" "$ticket_id" "$WORKSTREAM" "$TARGET_BRANCH" "$TITLE" "$base_sha" <<'PYDELIVERYSKELETON'
+import json
+from pathlib import Path
+import re
+import sys
+
+intent_path, manifest_path, ticket_id, workstream, target_branch, title, base_sha = sys.argv[1:8]
+if re.fullmatch(r"[0-9a-f]{40}", base_sha) is None:
+    raise SystemExit(0)
+manifest_file = Path(manifest_path)
+if not manifest_file.is_file():
+    raise SystemExit(0)
+manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
+policy = manifest.get("delivery")
+required_fields = {
+    "allowedComplexityClasses",
+    "maxActiveMinutes",
+    "maxImplementationFiles",
+    "maxAffectedComponents",
+    "maxPublicInterfaceChanges",
+    "maxRuntimeDependencies",
+}
+if not (
+    isinstance(policy, dict)
+    and policy.get("requiredForImplementation") is True
+    and required_fields <= set(policy)
+    and isinstance(policy["allowedComplexityClasses"], list)
+    and policy["allowedComplexityClasses"]
+):
+    raise SystemExit(0)
+intent_file = Path(intent_path)
+intent = json.loads(intent_file.read_text(encoding="utf-8"))
+if "delivery" in intent:
+    raise SystemExit(0)
+
+classes = policy["allowedComplexityClasses"]
+complexity = "XS" if "XS" in classes else classes[0]
+profile = policy.get("profiles", {}).get(complexity, {})
+if not isinstance(profile, dict):
+    profile = {}
+budget_fields = (
+    "maxImplementationFiles",
+    "maxAffectedComponents",
+    "maxPublicInterfaceChanges",
+    "maxRuntimeDependencies",
+)
+budgets = {}
+for field in budget_fields:
+    base_val = int(policy[field])
+    prof_val = profile.get(field)
+    budgets[field] = min(base_val, prof_val) if isinstance(prof_val, int) and not isinstance(prof_val, bool) else base_val
+
+estimated_minutes = max(1, min(10, int(policy["maxActiveMinutes"])))
+governance_only = {
+    f"project/{ticket_id}/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    ".governance/standard-adoption.json",
+    "config/artifact-registry.json",
+}
+for entry in manifest.get("governancePaths", []):
+    if isinstance(entry, str) and entry:
+        governance_only.add(entry)
+
+material_paths = [
+    path for path in intent.get("allowedPaths", [])
+    if isinstance(path, str) and path and path not in governance_only
+]
+if material_paths:
+    components = [{"name": workstream, "paths": material_paths}]
+else:
+    components = [{"name": "unscoped", "paths": [f"project/{ticket_id}/unscoped-pending-plan/**"]}]
+
+intent["delivery"] = {
+    "acceptedBaseSha": base_sha,
+    "targetBranch": target_branch,
+    "outcome": title,
+    "nonGoals": ["Out-of-scope changes outside the declared ticket paths."],
+    "complexity": complexity,
+    "estimatedMinutes": estimated_minutes,
+    "budgets": budgets,
+    "architecture": {
+        "status": "accepted",
+        "decision": f"Bounded delivery scaffold for {ticket_id} ({workstream}); refine before implementation if scope expands.",
+        "components": components,
+        "responsibilityChanges": False,
+        "interfaceChanges": [],
+        "dataChanges": [],
+        "ui": {"impact": "none", "states": [], "evidence": []},
+        "rollback": f"Restore accepted base {base_sha}; revert pull request if verification fails.",
+    },
+    "runtimeDependencies": [],
+    "validation": [
+        {
+            "criterion": "AC-01",
+            "commands": ["./project/governance-check.sh"],
+            "evidence": "Governance gate and targeted ticket verification pass.",
+        }
+    ],
+}
+intent_file.write_text(json.dumps(intent, indent=2) + "\n", encoding="utf-8")
+PYDELIVERYSKELETON
+fi
+
 if [[ "$TICKET_STORAGE" != "sqlite" ]]; then
   # Assess the actual declared scope before writer-reservation hashes are made.
   # The external product is advisory; its absence is recorded in the README.
