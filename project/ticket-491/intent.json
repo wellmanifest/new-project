@@ -1,0 +1,82 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-491",
+  "summary": "fix(allocator): bound derived worktree slug and validate lease schema before writing",
+  "workstream": "governance",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P1",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-491/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "project/new-ticket.sh",
+    "tests/ticket-allocation-worktree.test.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "8e20d4cd82d15c520ab234ff022e6a957ab60ba3",
+    "targetBranch": "main",
+    "outcome": "project/new-ticket.sh deterministically bounds title-derived worktree slugs so derived leaseId stays <= 160 characters and validates generated change leases against the canonical schema before writing.",
+    "nonGoals": [
+      "Modifying change-lease.schema.json field lengths or mutating existing allocated leases."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 30,
+    "budgets": {
+      "maxImplementationFiles": 2,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Derive bounded hash-suffixed slugs when normalized titles exceed the 160-character leaseId budget, reject overlong explicit --worktree-slug inputs before ticket/worktree reservation, and validate the constructed lease object with change_lease_check.validate_lease before writing.",
+      "components": [
+        {
+          "name": "Ticket allocator & lease preflight",
+          "paths": [
+            "project/new-ticket.sh",
+            "tests/ticket-allocation-worktree.test.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Restore accepted base 8e20d4cd82d15c520ab234ff022e6a957ab60ba3; revert pull request if verification fails."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "bash tests/ticket-allocation-worktree.test.sh",
+          "python3 tests/change_lease_safety_test.py"
+        ],
+        "evidence": "Long-title allocations produce distinct valid slugs with leaseId <= 160 that pass commit change-lease checks; overlong explicit --worktree-slug fails cleanly prior to ticket/worktree reservation."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "./project/governance-check.sh",
+          "wellman check"
+        ],
+        "evidence": "Governance and Wellman checks pass with zero errors."
+      }
+    ]
+  }
+}

@@ -35,6 +35,7 @@ RECOVERY_HELPER=ticket_recovery
 LOCAL_RESTORATION=false
 RECOVERY_LEASE_STORE=""
 WORKTREE_SLUG=""
+WORKTREE_SLUG_EXPLICIT=false
 BOOTSTRAP_ADOPTION_DIGEST=""
 STANDARD_ADOPTION_PLAN=""
 ADOPTION_PROJECTION=""
@@ -192,7 +193,7 @@ while [[ $# -gt 0 ]]; do
     --standard-adoption-plan)
       require_value "$@"; STANDARD_ADOPTION_PLAN="$2"; shift 2 ;;
     --worktree-slug)
-      require_value "$@"; WORKTREE_SLUG="$2"; shift 2 ;;
+      require_value "$@"; WORKTREE_SLUG="$2"; WORKTREE_SLUG_EXPLICIT=true; shift 2 ;;
     --ticket-store-root)
       require_value "$@"; STORE_ROOT="$2"; shift 2 ;;
     --ticket-store-sha256)
@@ -868,19 +869,49 @@ if [[ "$TICKET_STORAGE" == sqlite ]]; then
   exit 0
 fi
 
+resolve_worktree_slug() {
+  local max_slug_len
+  # change-lease.schema.json bounds leaseId ("allocation-${ticket_id}-${WORKTREE_SLUG}") to 160 chars.
+  max_slug_len=$((160 - ${#ticket_id} - 12))
+  if (( max_slug_len < 1 )); then
+    echo "GOV-TICKET-ALLOCATION-003: ticket identifier '$ticket_id' leaves no budget for a 160-character leaseId." >&2
+    exit 5
+  fi
+  if [[ "$WORKTREE_SLUG_EXPLICIT" != true && -z "$WORKTREE_SLUG" ]]; then
+    WORKTREE_SLUG="$(printf '%s' "$TITLE" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//')"
+    if (( ${#WORKTREE_SLUG} > max_slug_len )); then
+      WORKTREE_SLUG="$(python3 - "$WORKTREE_SLUG" "$max_slug_len" <<'PYSLUG'
+import hashlib, sys
+slug = sys.argv[1]
+budget = int(sys.argv[2])
+suffix = hashlib.sha256(slug.encode("utf-8")).hexdigest()[:8]
+prefix_budget = budget - len(suffix) - 1
+if prefix_budget >= 1:
+    prefix = slug[:prefix_budget].rstrip("-")
+    print(f"{prefix}-{suffix}" if prefix else suffix[:budget])
+else:
+    print(suffix[:budget])
+PYSLUG
+)"
+    fi
+  fi
+  if [[ ! "$WORKTREE_SLUG" =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]]; then
+    echo "GOV-TICKET-ALLOCATION-003: --worktree-slug must contain lowercase ASCII words separated by hyphens." >&2
+    exit 5
+  fi
+  if (( ${#ticket_id} + 12 + ${#WORKTREE_SLUG} > 160 )); then
+    echo "GOV-TICKET-ALLOCATION-003: derived leaseId 'allocation-${ticket_id}-${WORKTREE_SLUG}' exceeds schema maxLength 160; pass a shorter --worktree-slug (at most ${max_slug_len} chars)." >&2
+    exit 5
+  fi
+}
+
 WORKTREE_PATH=""
 LEASE_PATH=""
 if [[ -n "$PRIMARY_CHECKOUT" && "$SEED_MODE" != true ]]; then
   # Filesystem-backed ticket content must never be materialized in the primary
   # checkout. Plan and verify the exact v5 path before reserving identity;
   # after reservation every later failure remains observable for recovery.
-  if [[ -z "$WORKTREE_SLUG" ]]; then
-    WORKTREE_SLUG="$(printf '%s' "$TITLE" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//')"
-  fi
-  if [[ ! "$WORKTREE_SLUG" =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]]; then
-    echo "GOV-TICKET-ALLOCATION-003: --worktree-slug must contain lowercase ASCII words separated by hyphens." >&2
-    exit 5
-  fi
+  resolve_worktree_slug
 
   WORKTREE_CONTRACT=""
   worktree_candidates=(.governance/worktree_path_check.py subprojects/worktrees/conformance.py)
@@ -1312,9 +1343,7 @@ if [[ "$SEED_MODE" == true ]]; then
   python3 -B "$SEED_RUNNER" commit --root "$PRIMARY_CHECKOUT" \
     --request "$SEED_BASELINE_REQUEST" --actor "$WRITER_ACTOR" --session "$WRITER_SESSION"
   base_sha="$(git rev-parse HEAD)"
-  if [[ -z "$WORKTREE_SLUG" ]]; then
-    WORKTREE_SLUG="$(printf '%s' "$TITLE" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//')"
-  fi
+  resolve_worktree_slug
   origin_url="$(git -C "$PRIMARY_CHECKOUT" config --get remote.origin.url 2>/dev/null || true)"
   if [[ -n "$origin_url" && -n "$ALLOCATION_RUNTIME" ]]; then
     canonical_origin="$(python3 "$ALLOCATION_RUNTIME" repository-ref --url "$origin_url" 2>/dev/null || true)"
@@ -1412,6 +1441,28 @@ lease = {
     "previousReceiptRef": None,
     "eventSequence": 1,
 }
+if len(lease["leaseId"]) > 160 or len(lease["worktreeId"]) > 255 or len(lease["branchRef"]) > 255:
+    raise SystemExit("GOV-CHANGE-LEASE-001: derived lease exceeds canonical field length limits")
+import importlib.util
+repo_root_hint = lease_file.parent.parent.parent
+worktree_root_hint = intent_file.parent.parent.parent
+for checker_candidate in (
+    worktree_root_hint / ".governance" / "change_lease_check.py",
+    worktree_root_hint / "scripts" / "change_lease_check.py",
+    repo_root_hint / ".governance" / "change_lease_check.py",
+    repo_root_hint / "scripts" / "change_lease_check.py",
+):
+    if checker_candidate.is_file() and not checker_candidate.is_symlink():
+        spec = importlib.util.spec_from_file_location("new_project_change_lease_check", checker_candidate)
+        if spec is not None and spec.loader is not None:
+            checker_mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(checker_mod)
+            lease_errors = checker_mod.validate_lease(lease)
+            if lease_errors:
+                for err in lease_errors:
+                    sys.stderr.write(f"{err.get('code', 'GOV-CHANGE-LEASE-001')} ERROR: {err.get('message', 'invalid lease')}\n")
+                raise SystemExit(5)
+        break
 # Bind every directory lookup to an already-open directory descriptor. A
 # pathname check followed by pathname creation can follow a replaced ancestor.
 if (not hasattr(os, "O_NOFOLLOW") or not hasattr(os, "O_DIRECTORY")
