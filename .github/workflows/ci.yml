@@ -153,6 +153,8 @@ jobs:
         run: bash tests/ticket-radar-allocation.test.sh
       - name: Test ticket classification allocation
         run: bash tests/ticket-classification-allocation.test.sh
+      - name: Test fresh ticket delivery contract
+        run: bash tests/fresh-ticket-delivery-contract.test.sh
       - name: Test governance v145 regressions
         run: bash tests/governance-v145-regressions.test.sh
       - name: Test governance v146 regressions

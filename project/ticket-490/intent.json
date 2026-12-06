@@ -14,7 +14,8 @@
     "project/TICKETS.md",
     "project/new-ticket.sh",
     "tests/fresh-ticket-delivery-contract.test.sh",
-    "tests/fresh_ticket_delivery_contract_test.py"
+    "tests/fresh_ticket_delivery_contract_test.py",
+    ".github/workflows/ci.yml"
   ],
   "forbiddenPaths": [
     "project/ticket-*/user-*.md"
@@ -34,14 +35,14 @@
     "complexity": "S",
     "estimatedMinutes": 20,
     "budgets": {
-      "maxAffectedComponents": 2,
-      "maxImplementationFiles": 3,
-      "maxPublicInterfaceChanges": 0,
+      "maxAffectedComponents": 3,
+      "maxImplementationFiles": 4,
+      "maxPublicInterfaceChanges": 1,
       "maxRuntimeDependencies": 0
     },
     "architecture": {
       "status": "accepted",
-      "decision": "Seed intent.delivery inside project/new-ticket.sh after scope resolution and before Ticket Radar and lease planHash hashing, mapping declared non-governance allowedPaths to an initial component or an unscoped placeholder when no paths are passed.",
+      "decision": "Seed intent.delivery inside project/new-ticket.sh after scope resolution and before Ticket Radar and lease planHash hashing, mapping declared non-governance allowedPaths to an initial component or an unscoped placeholder when no paths are passed, and wire tests/fresh-ticket-delivery-contract.test.sh into .github/workflows/ci.yml.",
       "components": [
         {
           "name": "allocator",
@@ -55,10 +56,18 @@
             "tests/fresh-ticket-delivery-contract.test.sh",
             "tests/fresh_ticket_delivery_contract_test.py"
           ]
+        },
+        {
+          "name": "ci-workflow",
+          "paths": [
+            ".github/workflows/ci.yml"
+          ]
         }
       ],
       "responsibilityChanges": false,
-      "interfaceChanges": [],
+      "interfaceChanges": [
+        "Wire tests/fresh-ticket-delivery-contract.test.sh into governance-standard-ci workflow"
+      ],
       "dataChanges": [],
       "ui": {
         "impact": "none",

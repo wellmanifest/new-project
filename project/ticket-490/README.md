@@ -8,7 +8,7 @@
 
 ## Cel i Zakres
 
-Rozwiązanie regresji `wellmanifest/new-project#696`: gdy `manifest.delivery.requiredForImplementation` ma wartość `true`, nowo alokowany ticket z `project/new-ticket.sh` otrzymuje automatycznie schema-valid sekcję `delivery` (wyliczoną z `base_sha`, `TARGET_BRANCH`, `TITLE` oraz zadeklarowanych `--path`) jeszcze przed obliczeniem `planHash` w lease.
+Rozwiązanie regresji `wellmanifest/new-project#696`: gdy `manifest.delivery.requiredForImplementation` ma wartość `true`, nowo alokowany ticket z `project/new-ticket.sh` otrzymuje automatycznie schema-valid sekcję `delivery` (wyliczoną z `base_sha`, `TARGET_BRANCH`, `TITLE` oraz zadeklarowanych `--path`) jeszcze przed obliczeniem `planHash` w lease, a nowy test `tests/fresh-ticket-delivery-contract.test.sh` jest podpięty w `.github/workflows/ci.yml`.
 
 ## Kryteria Odbioru (Acceptance Criteria)
 
