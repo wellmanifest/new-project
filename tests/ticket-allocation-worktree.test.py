@@ -311,6 +311,79 @@ class TicketAllocationWorktreeTest(unittest.TestCase):
         self.assertFalse((self.root / "project/ticket-002").exists())
         self.assertEqual((self.root / ".git/new-project-ticket-high-water").read_text().strip(), "2")
 
+    def test_long_title_bounds_derived_slug_within_lease_id_limit_and_allows_commit(self) -> None:
+        shutil.copy2(ROOT / "scripts/change_lease_check.py", self.root / ".governance/change_lease_check.py")
+        shutil.copy2(ROOT / "subprojects/change-lease/change-lease.schema.json", self.root / ".governance/change-lease.schema.json")
+        self.git("add", ".governance/change_lease_check.py", ".governance/change-lease.schema.json")
+        self.git("commit", "-m", "install change_lease_check")
+        long_title = (
+            "Align fakturapp version source across all billing connectors and standardize "
+            "retry handling when upstream VAT validation endpoints return transient errors "
+            "during scheduled nightly invoice reconciliation across tenant clusters"
+        )
+        self.assertGreater(len(long_title), 180)
+        result = subprocess.run(
+            ["bash", "project/new-ticket.sh", "--title", long_title, "--agent", "codex",
+             "--writer-actor", "agent:codex", "--writer-session", "session-fixture",
+             "--workstream", "application"],
+            cwd=self.root, text=True, capture_output=True,
+            env={key: value for key, value in os.environ.items() if not key.startswith("GIT_")},
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        receipt = json.loads([line for line in result.stdout.splitlines() if line.startswith("{")][-1])
+        lease_path = Path(receipt["leasePath"])
+        lease = json.loads(lease_path.read_text(encoding="utf-8"))
+        self.assertLessEqual(len(lease["leaseId"]), 160)
+        self.assertRegex(lease["worktreeId"], r"^ticket-001--[a-z0-9]+(-[a-z0-9]+)*$")
+        verified = subprocess.run(
+            [sys.executable, str(ROOT / "scripts/change_lease_check.py"), "validate", str(lease_path)],
+            text=True, capture_output=True,
+        )
+        self.assertEqual(verified.returncode, 0, verified.stdout + verified.stderr)
+        writer_ok = subprocess.run(
+            [sys.executable, str(ROOT / "scripts/change_lease_check.py"),
+             "writer-check", "--root", receipt["worktreePath"], "--operation", "commit",
+             "--ref", lease["branchRef"], "--actor", "agent:codex", "--session", "session-fixture",
+             "--revision", "1", "--fencing", "1"],
+            text=True, capture_output=True,
+        )
+        self.assertEqual(writer_ok.returncode, 0, writer_ok.stdout + writer_ok.stderr)
+
+    def test_distinct_long_titles_with_shared_prefix_produce_distinct_bounded_slugs(self) -> None:
+        prefix = "standardize " + "-".join(["component"] * 18) + " "
+        self.assertGreater(len(prefix), 160)
+        slugs = []
+        for idx in ("alpha", "beta"):
+            res = subprocess.run(
+                ["bash", "project/new-ticket.sh", "--title", f"{prefix}{idx}", "--agent", "codex",
+                 "--writer-actor", "agent:codex", "--writer-session", f"session-{idx}",
+                 "--workstream", "application", "--force-new"],
+                cwd=self.root, text=True, capture_output=True,
+                env={key: value for key, value in os.environ.items() if not key.startswith("GIT_")},
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            receipt = json.loads([line for line in res.stdout.splitlines() if line.startswith("{")][-1])
+            lease = json.loads(Path(receipt["leasePath"]).read_text(encoding="utf-8"))
+            self.assertLessEqual(len(lease["leaseId"]), 160)
+            slugs.append(lease["leaseId"].split(f"allocation-{receipt['ticket']}-", 1)[1])
+        self.assertEqual(len(set(slugs)), 2)
+
+    def test_explicit_overlong_worktree_slug_fails_before_reserving_ticket_or_worktree(self) -> None:
+        overlong_slug = "-".join(["segment"] * 22)  # 22*8 - 1 = 175 chars -> leaseId > 160
+        result = subprocess.run(
+            ["bash", "project/new-ticket.sh", "--title", "Short title", "--agent", "codex",
+             "--writer-actor", "agent:codex", "--writer-session", "session-fixture",
+             "--workstream", "application", "--worktree-slug", overlong_slug],
+            cwd=self.root, text=True, capture_output=True,
+            env={key: value for key, value in os.environ.items() if not key.startswith("GIT_")},
+        )
+        self.assertEqual(result.returncode, 5)
+        self.assertIn("--worktree-slug", result.stderr)
+        self.assertIn("160", result.stderr)
+        self.assertFalse((self.root / ".git/new-project-ticket-high-water").exists())
+        self.assertFalse((self.root / ".worktrees").exists())
+        self.assertFalse((self.root / ".subactor/leases").exists())
+
 
 ALLOCATOR = ROOT / "project/new-ticket.sh"
 SOURCE = ALLOCATOR.read_text()
