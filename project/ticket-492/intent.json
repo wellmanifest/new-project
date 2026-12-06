@@ -1,0 +1,84 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-492",
+  "summary": "fix(governance): exempt env-derived uppercase constant references in GOV-SECRET-001",
+  "workstream": "governance",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P1",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-492/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "scripts/governance_check.py",
+    "packages/wellman/src/wellman/_bundled/governance_check.py",
+    "tests/secret_detection_test.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "8e20d4cd82d15c520ab234ff022e6a957ab60ba3",
+    "targetBranch": "main",
+    "outcome": "GOV-SECRET-001 exempts unquoted env-derived uppercase constant references and direct environment-read expressions while continuing to reject quoted literals and unbacked identifiers.",
+    "nonGoals": [
+      "Relaxing Python AST literal secret checks or weakening checks on quoted credential literals."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 30,
+    "budgets": {
+      "maxImplementationFiles": 3,
+      "maxAffectedComponents": 2,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Update probable_secret_fields() in scripts/governance_check.py and packages/wellman/src/wellman/_bundled/governance_check.py to distinguish unquoted env-read expressions and env-derived ALL_CAPS constants from literal secrets.",
+      "components": [
+        {
+          "name": "Secret scanner & bundled checker",
+          "paths": [
+            "scripts/governance_check.py",
+            "packages/wellman/src/wellman/_bundled/governance_check.py",
+            "tests/secret_detection_test.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Restore accepted base 8e20d4cd82d15c520ab234ff022e6a957ab60ba3; revert pull request if verification fails."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python3 tests/secret_detection_test.py",
+          "bash tests/governance-validator.test.sh"
+        ],
+        "evidence": "Both managed and bundled governance_check modules pass bidirectional env-constant reference vs quoted/unbacked secret tests."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "./project/governance-check.sh",
+          "wellman check"
+        ],
+        "evidence": "Governance and Wellman checks pass with zero errors and byte-for-byte parity."
+      }
+    ]
+  }
+}

@@ -108,6 +108,18 @@ SECRET_FIELD_NAME_RE = re.compile(
 )
 SAFE_SECRET_VALUES = re.compile(r"(?i)^(example|placeholder|changeme|your[_-]|\$\{|<|xxx|test)")
 GENERATED_SECRET_PLACEHOLDER_RE = re.compile(r"^__GENERATE_[A-Z0-9_]+__$")
+ENV_CONST_IDENTIFIER_RE = re.compile(r"^[A-Z][A-Z0-9_]{11,}$")
+ENV_EXPRESSION_VALUE_RE = re.compile(
+    r"^(?:process\.env\.[A-Za-z_][A-Za-z0-9_]*|"
+    r"import\.meta\.env\.[A-Za-z_][A-Za-z0-9_]*|"
+    r"Deno\.env\.get\b|"
+    r"os\.environ(?:\.[A-Za-z_][A-Za-z0-9_]*)?)$"
+)
+ENV_READ_SOURCE_FRAGMENT = (
+    r"(?:\bprocess\.env\b|\bimport\.meta\.env\b|\bDeno\.env\b"
+    r"|\benvString\s*\(|\benvOptional\s*\(|\bos\.environ\b"
+    r"|\bos\.getenv\s*\(|\bgetenv\s*\(|\bstd::env::var\b)"
+)
 LOCAL_PATH_RE = re.compile(r"(?:[A-Za-z]:[\\/](?:Users|Documents|Desktop)[\\/]|/(?:home|Users)/[^/\s]+/)")
 IMMUTABLE_IMAGE_RE = re.compile(r"^[^@\s]+@sha256:[a-f0-9]{64}$")
 COMPOSE_IMAGE_RE = re.compile(
@@ -3590,6 +3602,16 @@ def find_python_secrets(tree: ast.AST) -> list[str]:
     return sorted(set(fields))
 
 
+def _is_env_derived_constant_reference(text: str, name: str) -> bool:
+    if not ENV_CONST_IDENTIFIER_RE.fullmatch(name):
+        return False
+    pattern = re.compile(
+        rf"(?m)(?:^|[\s;{{(])(?:(?:export\s+)?(?:const|let|var)\s+)?{re.escape(name)}\b"
+        rf"(?:\s*:\s*[^=\n]+)?\s*=\s*(?:\n[ \t]*)?[^\n;]*?{ENV_READ_SOURCE_FRAGMENT}"
+    )
+    return bool(pattern.search(text))
+
+
 def probable_secret_fields(text: str, filename: str = "") -> list[str]:
     if filename.endswith((".py", ".pyi", ".pyw")):
         try:
@@ -3600,12 +3622,17 @@ def probable_secret_fields(text: str, filename: str = "") -> list[str]:
     fields = []
     for match in SECRET_RE.finditer(text):
         value = match.group(2)
+        is_quoted = match.start(2) > 0 and text[match.start(2) - 1] in ("'", '"')
         shell_assignment = text[match.end(2):].startswith("=")
         environment_reference = re.match(r"^[A-Z][A-Z0-9_]*=", value)
+        env_expression = not is_quoted and bool(ENV_EXPRESSION_VALUE_RE.fullmatch(value))
+        env_const_reference = not is_quoted and _is_env_derived_constant_reference(text, value)
         safe_generated_placeholder = GENERATED_SECRET_PLACEHOLDER_RE.fullmatch(value)
         if (
             not shell_assignment
             and not environment_reference
+            and not env_expression
+            and not env_const_reference
             and not SAFE_SECRET_VALUES.match(value)
             and not safe_generated_placeholder
         ):

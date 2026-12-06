@@ -187,6 +187,51 @@ def connect(api_key: str = "sk_live_4f3d2c1b0a9876543210"):
             self.assertEqual(mod.probable_secret_fields('token = "__GENERATE_TOKEN__"', "test.py"), [])
             self.assertEqual(mod.probable_secret_fields('token = "placeholder_token_val"', "test.py"), [])
 
+    def test_env_derived_uppercase_constant_references_pass(self):
+        cases = [
+            (
+                "server.mjs",
+                'const SERVICE_TOKEN = envString("LLM_GATEWAY_SERVICE_TOKEN");\n'
+                "const cfg = { url: SUBLLM_URL, token: SERVICE_TOKEN };\n",
+            ),
+            (
+                "check-live-routes.mjs",
+                "const AUTH_PASSWORD = process.env.AUTH_PASSWORD;\n"
+                "const opts = { password: AUTH_PASSWORD };\n",
+            ),
+            (
+                "spec.ts",
+                'const SYSTEM_PASSWORD: string = envOptional("SYSTEM_PASSWORD");\n'
+                "const opts = { password: SYSTEM_PASSWORD };\n",
+            ),
+            (
+                "auth.test.mjs",
+                'export const TEST_PERSONAL = process.env.TEST_PERSONAL || "";\n'
+                "const req = { access_token: TEST_PERSONAL };\n",
+            ),
+        ]
+        for mod in (gov_managed, gov_bundled):
+            for filename, code in cases:
+                with self.subTest(module=mod.__name__, filename=filename):
+                    self.assertEqual(mod.probable_secret_fields(code, filename), [])
+
+    def test_quoted_or_unbacked_uppercase_values_still_refuse(self):
+        cases = [
+            ("server.mjs", 'const cfg = { token: "a1b2c3d4e5f6g7h8" };\n', ["token"]),
+            (
+                "server.mjs",
+                'const SERVICE_TOKEN = envString("LLM_GATEWAY_SERVICE_TOKEN");\n'
+                'const cfg = { token: "SERVICE_TOKEN" };\n',
+                ["token"],
+            ),
+            ("server.mjs", "const cfg = { token: SERVICE_TOKEN };\n", ["token"]),
+            ("deploy.sh", "API_TOKEN=PRODUCTION_SECRET_KEY\n", ["TOKEN"]),
+        ]
+        for mod in (gov_managed, gov_bundled):
+            for filename, code, expected in cases:
+                with self.subTest(module=mod.__name__, filename=filename):
+                    self.assertEqual(mod.probable_secret_fields(code, filename), expected)
+
 
 if __name__ == "__main__":
     unittest.main()
