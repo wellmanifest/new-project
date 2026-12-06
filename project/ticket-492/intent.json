@@ -24,7 +24,7 @@
   "conflictsWith": [],
   "integrationTicket": null,
   "delivery": {
-    "acceptedBaseSha": "8e20d4cd82d15c520ab234ff022e6a957ab60ba3",
+    "acceptedBaseSha": "4b8c8a9e75e99a4e32b7b428bb9026c6105b4922",
     "targetBranch": "main",
     "outcome": "GOV-SECRET-001 exempts unquoted env-derived uppercase constant references and direct environment-read expressions while continuing to reject quoted literals and unbacked identifiers.",
     "nonGoals": [
@@ -35,7 +35,7 @@
     "budgets": {
       "maxImplementationFiles": 3,
       "maxAffectedComponents": 2,
-      "maxPublicInterfaceChanges": 0,
+      "maxPublicInterfaceChanges": 1,
       "maxRuntimeDependencies": 0
     },
     "architecture": {
@@ -52,14 +52,16 @@
         }
       ],
       "responsibilityChanges": false,
-      "interfaceChanges": [],
+      "interfaceChanges": [
+        "scripts/governance_check.py: exempt unquoted env-derived uppercase constant references and env-read expressions in GOV-SECRET-001"
+      ],
       "dataChanges": [],
       "ui": {
         "impact": "none",
         "states": [],
         "evidence": []
       },
-      "rollback": "Restore accepted base 8e20d4cd82d15c520ab234ff022e6a957ab60ba3; revert pull request if verification fails."
+      "rollback": "Restore accepted base 4b8c8a9e75e99a4e32b7b428bb9026c6105b4922; revert pull request if verification fails."
     },
     "runtimeDependencies": [],
     "validation": [
