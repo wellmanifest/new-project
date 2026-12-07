@@ -1,0 +1,91 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-495",
+  "summary": "fix governance: use canonical .governance/ticket-activity.override.json path in GOV-BASE-002 and GOV-MATERIAL-001 remediations",
+  "workstream": "governance",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P2",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-495/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "scripts/governance_check.py",
+    "packages/wellman/src/wellman/_bundled/governance_check.py",
+    "tests/delivery-post-merge-base.test.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "64db3cd5922d6590f347796c836e7c5253a36187",
+    "targetBranch": "main",
+    "outcome": "GOV-BASE-002 and GOV-MATERIAL-001 remediations reference the canonical .governance/ticket-activity.override.json filename read by scripts/ticket_activity.py across scripts, bundled wellman package, and regression tests.",
+    "nonGoals": [
+      "Changing ticket_activity.py filename lookup semantics or adding legacy hyphenated aliases."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 15,
+    "budgets": {
+      "maxImplementationFiles": 5,
+      "maxAffectedComponents": 2,
+      "maxPublicInterfaceChanges": 1,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Update the two remediation messages in scripts/governance_check.py, sync packages/wellman/src/wellman/_bundled/governance_check.py verbatim, and update the matching assertions in tests/delivery-post-merge-base.test.py.",
+      "components": [
+        {
+          "name": "governance-checker",
+          "paths": [
+            "scripts/governance_check.py",
+            "packages/wellman/src/wellman/_bundled/governance_check.py"
+          ]
+        },
+        {
+          "name": "delivery-post-merge-base-tests",
+          "paths": [
+            "tests/delivery-post-merge-base.test.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [
+        "Update GOV-BASE-002 and GOV-MATERIAL-001 remediation strings in governance_check.py to reference .governance/ticket-activity.override.json."
+      ],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Restore accepted base 64db3cd5922d6590f347796c836e7c5253a36187; revert pull request if verification fails."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python3 -B tests/delivery-post-merge-base.test.py"
+        ],
+        "evidence": "All 39 post-merge base and remediation tests pass referencing .governance/ticket-activity.override.json."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "bash tests/wellman-package.test.sh",
+          "python3 -B tests/governance-preflight-cache.test.py",
+          "./project/governance-check.sh"
+        ],
+        "evidence": "Bundled parity, preflight cache tests, and governance gate pass."
+      }
+    ]
+  }
+}
