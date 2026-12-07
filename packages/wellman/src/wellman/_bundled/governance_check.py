@@ -3891,12 +3891,31 @@ def _is_git_ancestor(root: Path, ancestor_sha: str, descendant_sha: str) -> bool
     return result.returncode == 0
 
 
-def check_observed_delivery_bases(root, accepted_commit, observed, component_patterns, record, intent_path, report) -> None:
+def check_observed_delivery_bases(
+    root,
+    accepted_commit,
+    observed,
+    component_patterns,
+    record,
+    intent_path,
+    report,
+    *,
+    allow_landed_skip: bool = False,
+) -> None:
     checked: set[str] = set()
     for source, observed_sha in observed:
         if observed_sha in checked or observed_sha == accepted_commit:
             continue
         checked.add(observed_sha)
+        if allow_landed_skip and source != "suppliedBase" and _is_clean_target_head(root, source, "HEAD"):
+            ticket_dir, _ = _record_ticket_dir_and_prefix(root, record)
+            if ticket_dir is not None:
+                try:
+                    landed = delivery_landed(root, ticket_dir, source)
+                except Exception:
+                    landed = False
+                if landed:
+                    continue
         if not _is_git_ancestor(root, accepted_commit, observed_sha):
             report.add(
                 "GOV-BASE-001",
@@ -3933,7 +3952,7 @@ def check_observed_delivery_bases(root, accepted_commit, observed, component_pat
             report.add(
                 "GOV-BASE-002",
                 f"Target branch changes overlap components approved for {record.directory.name}.",
-                "Refresh the branch, re-run validation and obtain fresh approval for the overlapping scope.",
+                "Refresh the branch, re-run validation and obtain fresh approval for the overlapping scope. If this ticket already merged on the target branch while its README still shows an active status, configure .governance/ticket-activity-override.json with missingPolicy set to git-ancestry so CI resolves landed tickets from Git ancestry.",
                 [intent_path, *overlap],
                 {
                     "acceptedBaseSha": accepted_commit,
@@ -3984,7 +4003,10 @@ def check_delivery_base(
         )
         return
 
-    check_observed_delivery_bases(root, accepted_commit, observed, component_patterns, record, intent_path, report)
+    check_observed_delivery_bases(
+        root, accepted_commit, observed, component_patterns, record, intent_path, report,
+        allow_landed_skip=(base is None),
+    )
 
 
 def map_implementation_components(
@@ -5057,7 +5079,7 @@ def check_change_gate(
             report.add(
                 "GOV-MATERIAL-001",
                 "Changed paths contain only ticket tracking carriers.",
-                "Add a material source, test, configuration, standard or requested documentation change; if no material delta exists, emit an external no-change receipt without a commit or pull request.",
+                "Add a material source, test, configuration, standard or requested documentation change; if no material delta exists, emit an external no-change receipt without a commit or pull request. To reconcile already-merged tickets whose README still projects active in CI without a status-only commit, configure .governance/ticket-activity-override.json with missingPolicy set to git-ancestry.",
                 changed,
                 {"trackingCarriers": governance_patterns},
             )

@@ -1,0 +1,87 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-493",
+  "summary": "fix(governance): skip GOV-BASE-002 for landed deliveries on clean scheduled target runs and document activity override",
+  "workstream": "governance",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P1",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-493/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "scripts/governance_check.py",
+    "packages/wellman/src/wellman/_bundled/governance_check.py",
+    "tests/delivery-post-merge-base.test.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "e9b4e1f0fc2b6a4746e707467d7ab90b97f5e2c5",
+    "targetBranch": "main",
+    "outcome": "GOV-BASE-002 skips already-landed ticket deliveries during clean scheduled target runs while preserving explicit-base/dirty checks, and both GOV-BASE-002 and GOV-MATERIAL-001 remediation messages document .governance/ticket-activity-override.json with missingPolicy git-ancestry.",
+    "nonGoals": [
+      "Modifying default ticket-activity.json missingPolicy or weakening GOV-BASE-002 on explicit --base PR checks, dirty checkouts, or unmerged ticket branches."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 30,
+    "budgets": {
+      "maxImplementationFiles": 3,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 1,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Pass allow_landed_skip=(base is None) from check_delivery_base() to check_observed_delivery_bases(), skip target refs only when _is_clean_target_head and delivery_landed confirm the ticket landed on a clean target HEAD with no unmerged branch, and surface .governance/ticket-activity-override.json (git-ancestry) guidance in GOV-BASE-002 and GOV-MATERIAL-001 remediation strings.",
+      "components": [
+        {
+          "name": "Delivery base gate & bundled checker",
+          "paths": [
+            "scripts/governance_check.py",
+            "packages/wellman/src/wellman/_bundled/governance_check.py",
+            "tests/delivery-post-merge-base.test.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [
+        "scripts/governance_check.py: skip GOV-BASE-002 on clean scheduled target runs for Git-ancestry landed deliveries and document ticket-activity-override.json remediation"
+      ],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Restore accepted base e9b4e1f0fc2b6a4746e707467d7ab90b97f5e2c5; revert pull request if verification fails."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python3 -B tests/delivery-post-merge-base.test.py",
+          "python3 -B tests/governance-preflight-cache.test.py"
+        ],
+        "evidence": "Unit and preflight-cache tests verify clean scheduled landed skip, fail-closed retention on dirty/explicit-base/unmerged branches, and override remediation guidance."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "bash tests/governance-validator.test.sh",
+          "./project/governance-check.sh",
+          "wellman check"
+        ],
+        "evidence": "Validator test suite, byte-for-byte checker parity, governance-check.sh, and wellman check pass with zero errors."
+      }
+    ]
+  }
+}
