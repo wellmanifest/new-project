@@ -1,5 +1,13 @@
 # CHANGELOG
 
+## [0.20.171] - 2026-12-07
+
+- Seed the delivery contract scaffold automatically during ticket allocation when the manifest requires delivery contracts, eliminating manual bootstrap friction on fresh tickets. [ticket-490]
+- Bound derived worktree directory slugs and validate change-lease schemas before writing lease files during ticket allocation. [ticket-491]
+- Exempt environment-derived uppercase constant references from `GOV-SECRET-001` false positives. [ticket-492]
+- Skip `GOV-BASE-002` for landed deliveries on clean scheduled target runs and point `GOV-BASE-002` / `GOV-MATERIAL-001` remediations at the canonical `.governance/ticket-activity.override.json` (`git-ancestry`) path. [ticket-493, ticket-495]
+- Verify parity between governance workflow CLI invocations and the `console_scripts` entry points shipped in the built `packages/wellman` wheel. [ticket-494]
+
 ## [0.20.170] - 2026-12-05
 
 - An adoption upgrade no longer consumes the authoring budget for paths the adoption lock pins to a published revision: a 94-file upgrade from 0.20.38 to 0.20.163 hit a 15-file cap it could never satisfy. [ticket-488]

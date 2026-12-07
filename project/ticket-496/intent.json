@@ -1,0 +1,88 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-496",
+  "summary": "release new-project 0.20.171 with autonomy governance and packaging fixes",
+  "workstream": "governance",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P2",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-496/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "VERSION",
+    "packages/wellman/pyproject.toml",
+    "governance/manifest.hub.json",
+    "governance/manifest.default.json",
+    "CHANGELOG.md"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "e3ee4f16d8c64a5540d798b283ce58d9acb7d57f",
+    "targetBranch": "main",
+    "outcome": "Consistent 0.20.171 release declarations covering ticket-490 through ticket-495 autonomy, governance, and packaging fixes.",
+    "nonGoals": [
+      "Publishing tags or package artifacts directly from this source-preparation PR."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 20,
+    "budgets": {
+      "maxImplementationFiles": 5,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Bump all four version declarations identically to 0.20.171 and summarize merged fixes ticket-490 through ticket-495 in CHANGELOG.md without code changes.",
+      "components": [
+        {
+          "name": "version-declarations",
+          "paths": [
+            "VERSION",
+            "packages/wellman/pyproject.toml",
+            "governance/manifest.hub.json",
+            "governance/manifest.default.json",
+            "CHANGELOG.md"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Restore accepted base e3ee4f16d8c64a5540d798b283ce58d9acb7d57f; revert pull request if verification fails."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "bash tests/version-parity.test.sh",
+          "bash tests/wellman-package.test.sh"
+        ],
+        "evidence": "All four version declarations agree on 0.20.171 and wellman package check passes."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "python3 -m pytest -q tests/adoption_release_auth_test.py",
+          "./project/governance-check.sh"
+        ],
+        "evidence": "Release authentication tests and governance gate pass."
+      }
+    ]
+  }
+}
