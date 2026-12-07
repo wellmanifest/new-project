@@ -379,6 +379,118 @@ class PublishedDeliveryBaseTest(unittest.TestCase):
         self.assertEqual(set(), exempt)
         self.assertEqual(["GOV-SYNC-001"], [finding.code for finding in report.findings])
 
+    def _commit_landed_ticket_delivery(self, ticket_name="ticket-001", delivery_path="src/feature.py"):
+        ticket_dir = self.root / "project" / ticket_name
+        ticket_dir.mkdir(parents=True, exist_ok=True)
+        (ticket_dir / "README.md").write_text("Status: IN_PROGRESS\n", encoding="utf-8")
+        (ticket_dir / "intent.json").write_text('{"ticket": "' + ticket_name + '"}\n', encoding="utf-8")
+        delivery = self.root / delivery_path
+        delivery.parent.mkdir(parents=True, exist_ok=True)
+        delivery.write_text("feature\n", encoding="utf-8")
+        self.git("add", f"project/{ticket_name}/README.md", f"project/{ticket_name}/intent.json", delivery_path)
+        self.git("commit", "-qm", f"{ticket_name}: deliver feature")
+        self.publish()
+        return ticket_dir
+
+    def test_scheduled_clean_target_skips_gov_base_002_for_landed_delivery(self):
+        ticket_dir = self._commit_landed_ticket_delivery()
+        self.commit("src/other.py", "unrelated target advance\n")
+        self.publish()
+        report = governance.Report(self.root)
+        governance.check_delivery_base(
+            self.root,
+            {"targetBranches": ["main"]},
+            {"targetBranch": "main", "acceptedBaseSha": self.accepted,
+             "architecture": {"components": [{"paths": ["src/**"]}]}},
+            SimpleNamespace(directory=ticket_dir),
+            "project/ticket-001/intent.json",
+            None,
+            report,
+        )
+        self.assertEqual([], report.findings)
+
+    def test_scheduled_target_retains_gov_base_002_when_unmerged_ticket_branch_exists(self):
+        ticket_dir = self._commit_landed_ticket_delivery()
+        self.commit("src/other.py", "target advance\n")
+        self.publish()
+        self.git("checkout", "-qb", "ticket/001-follow-up")
+        self.commit("src/follow_up.py", "pending follow-up\n")
+        self.git("checkout", "-q", "main")
+        report = governance.Report(self.root)
+        governance.check_delivery_base(
+            self.root,
+            {"targetBranches": ["main"]},
+            {"targetBranch": "main", "acceptedBaseSha": self.accepted,
+             "architecture": {"components": [{"paths": ["src/**"]}]}},
+            SimpleNamespace(directory=ticket_dir),
+            "project/ticket-001/intent.json",
+            None,
+            report,
+        )
+        self.assertEqual(["GOV-BASE-002"], [finding.code for finding in report.findings])
+        self.assertIn(".governance/ticket-activity-override.json", report.findings[0].remediation)
+        self.assertIn("git-ancestry", report.findings[0].remediation)
+
+    def test_scheduled_dirty_tree_retains_gov_base_002_for_landed_delivery(self):
+        ticket_dir = self._commit_landed_ticket_delivery()
+        self.commit("src/other.py", "target advance\n")
+        self.publish()
+        (self.root / "src/untracked.py").write_text("dirty\n", encoding="utf-8")
+        report = governance.Report(self.root)
+        governance.check_delivery_base(
+            self.root,
+            {"targetBranches": ["main"]},
+            {"targetBranch": "main", "acceptedBaseSha": self.accepted,
+             "architecture": {"components": [{"paths": ["src/**"]}]}},
+            SimpleNamespace(directory=ticket_dir),
+            "project/ticket-001/intent.json",
+            None,
+            report,
+        )
+        self.assertEqual(["GOV-BASE-002"], [finding.code for finding in report.findings])
+
+    def test_explicit_base_retains_gov_base_002_for_landed_delivery(self):
+        ticket_dir = self._commit_landed_ticket_delivery()
+        self.commit("src/other.py", "target advance\n")
+        self.publish()
+        report = governance.Report(self.root)
+        governance.check_delivery_base(
+            self.root,
+            {"targetBranches": ["main"]},
+            {"targetBranch": "main", "acceptedBaseSha": self.accepted,
+             "architecture": {"components": [{"paths": ["src/**"]}]}},
+            SimpleNamespace(directory=ticket_dir),
+            "project/ticket-001/intent.json",
+            self.accepted,
+            report,
+        )
+        self.assertEqual(["GOV-BASE-002"], [finding.code for finding in report.findings])
+
+    def test_gov_material_001_remediation_mentions_ticket_activity_override(self):
+        report = governance.Report(self.root)
+        governance.check_change_gate(
+            self.root,
+            {"governancePaths": ["project/ticket-*/**"], "ticket": {"root": "project"}},
+            [],
+            ["project/ticket-001/README.md"],
+            self.accepted,
+            "HEAD",
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            False,
+            None,
+            set(),
+            report,
+            active_records=[],
+        )
+        self.assertEqual(["GOV-MATERIAL-001"], [finding.code for finding in report.findings])
+        self.assertIn(".governance/ticket-activity-override.json", report.findings[0].remediation)
+        self.assertIn("git-ancestry", report.findings[0].remediation)
+
 
 if __name__ == "__main__":
     unittest.main()
