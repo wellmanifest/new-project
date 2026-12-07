@@ -428,7 +428,7 @@ class PublishedDeliveryBaseTest(unittest.TestCase):
             report,
         )
         self.assertEqual(["GOV-BASE-002"], [finding.code for finding in report.findings])
-        self.assertIn(".governance/ticket-activity-override.json", report.findings[0].remediation)
+        self.assertIn(".governance/ticket-activity.override.json", report.findings[0].remediation)
         self.assertIn("git-ancestry", report.findings[0].remediation)
 
     def test_scheduled_dirty_tree_retains_gov_base_002_for_landed_delivery(self):
@@ -488,7 +488,7 @@ class PublishedDeliveryBaseTest(unittest.TestCase):
             active_records=[],
         )
         self.assertEqual(["GOV-MATERIAL-001"], [finding.code for finding in report.findings])
-        self.assertIn(".governance/ticket-activity-override.json", report.findings[0].remediation)
+        self.assertIn(".governance/ticket-activity.override.json", report.findings[0].remediation)
         self.assertIn("git-ancestry", report.findings[0].remediation)
 
 

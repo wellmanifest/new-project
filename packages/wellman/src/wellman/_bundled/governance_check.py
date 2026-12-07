@@ -3952,7 +3952,7 @@ def check_observed_delivery_bases(
             report.add(
                 "GOV-BASE-002",
                 f"Target branch changes overlap components approved for {record.directory.name}.",
-                "Refresh the branch, re-run validation and obtain fresh approval for the overlapping scope. If this ticket already merged on the target branch while its README still shows an active status, configure .governance/ticket-activity-override.json with missingPolicy set to git-ancestry so CI resolves landed tickets from Git ancestry.",
+                "Refresh the branch, re-run validation and obtain fresh approval for the overlapping scope. If this ticket already merged on the target branch while its README still shows an active status, configure .governance/ticket-activity.override.json with missingPolicy set to git-ancestry so CI resolves landed tickets from Git ancestry.",
                 [intent_path, *overlap],
                 {
                     "acceptedBaseSha": accepted_commit,
@@ -5079,7 +5079,7 @@ def check_change_gate(
             report.add(
                 "GOV-MATERIAL-001",
                 "Changed paths contain only ticket tracking carriers.",
-                "Add a material source, test, configuration, standard or requested documentation change; if no material delta exists, emit an external no-change receipt without a commit or pull request. To reconcile already-merged tickets whose README still projects active in CI without a status-only commit, configure .governance/ticket-activity-override.json with missingPolicy set to git-ancestry.",
+                "Add a material source, test, configuration, standard or requested documentation change; if no material delta exists, emit an external no-change receipt without a commit or pull request. To reconcile already-merged tickets whose README still projects active in CI without a status-only commit, configure .governance/ticket-activity.override.json with missingPolicy set to git-ancestry.",
                 changed,
                 {"trackingCarriers": governance_patterns},
             )
