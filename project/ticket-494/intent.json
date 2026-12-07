@@ -1,0 +1,80 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-494",
+  "summary": "test(packaging): assert governance workflow commands exist in installed packages/wellman wheel",
+  "workstream": "governance",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P2",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-494/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "tests/wellman-package.test.sh"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "e9b4e1f0fc2b6a4746e707467d7ab90b97f5e2c5",
+    "targetBranch": "main",
+    "outcome": "tests/wellman-package.test.sh asserts that every console script referenced by the adopter governance workflow templates and reusable CI workflow is exported by the built packages/wellman wheel and installed as an executable launcher.",
+    "nonGoals": [
+      "Modifying production packaging definitions, workflow templates, or old release tags."
+    ],
+    "complexity": "XS",
+    "estimatedMinutes": 15,
+    "budgets": {
+      "maxImplementationFiles": 1,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Add an isolated wheel entrypoint parity check inside tests/wellman-package.test.sh verifying template/files/new-project-governance.workflow.yml and .github/workflows/governance-gate-reusable.yml against distribution('wellmanifest-governance') console_scripts and packages/wellman/pyproject.toml.",
+      "components": [
+        {
+          "name": "Packaging parity tests",
+          "paths": [
+            "tests/wellman-package.test.sh"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Restore accepted base e9b4e1f0fc2b6a4746e707467d7ab90b97f5e2c5; revert pull request if verification fails."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "bash tests/wellman-package.test.sh",
+          "python3 -B tests/governance-preflight-cache.test.py"
+        ],
+        "evidence": "Packaging test builds packages/wellman wheel and verifies workflow commands match installed console_scripts."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "./project/governance-check.sh",
+          "wellman check"
+        ],
+        "evidence": "Governance and Wellman checks pass with zero errors."
+      }
+    ]
+  }
+}

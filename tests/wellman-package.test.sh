@@ -135,6 +135,60 @@ for workflow, expected_ref in runtime_refs.items():
         raise SystemExit(f"{workflow}: install Wellman from a trusted immutable source revision")
 PY3
 
+echo "== workflow bootstrap commands match installed packages/wellman wheel =="
+"$PY" -I - <<'PY4'
+from importlib.metadata import distribution
+import os
+from pathlib import Path
+import re
+import tomllib
+
+wheel_scripts = {
+    entry.name: entry.value
+    for entry in distribution("wellmanifest-governance").entry_points
+    if entry.group == "console_scripts"
+}
+pyproject = tomllib.loads(Path("packages/wellman/pyproject.toml").read_text(encoding="utf-8"))
+declared_scripts = pyproject.get("project", {}).get("scripts", {})
+if wheel_scripts != declared_scripts:
+    raise SystemExit(
+        f"packages/wellman scripts mismatch: wheel={wheel_scripts!r} pyproject={declared_scripts!r}"
+    )
+
+bin_dir = Path(os.path.dirname(os.path.abspath(os.sys.executable)))
+tuple_re = re.compile(r'\(\s*"wellmanifest-governance"\s*,\s*"([^"]+)"\s*,\s*"([^"]+)"\s*\)')
+direct_bin_re = re.compile(r'\$runtime_venv/bin/([A-Za-z0-9][A-Za-z0-9_.-]*)(?=[\s"\'])')
+
+for workflow in (
+    "template/files/new-project-governance.workflow.yml",
+    ".github/workflows/governance-gate-reusable.yml",
+):
+    text = Path(workflow).read_text(encoding="utf-8")
+    for literal_cmd in direct_bin_re.findall(text):
+        if literal_cmd in {"python", "python3"}:
+            continue
+        if literal_cmd not in wheel_scripts:
+            raise SystemExit(
+                f"{workflow}: calls '$runtime_venv/bin/{literal_cmd}', "
+                f"which is not in packages/wellman console_scripts {sorted(wheel_scripts)}"
+            )
+    tuples = tuple_re.findall(text)
+    if not tuples:
+        raise SystemExit(f"{workflow}: missing wellmanifest-governance runtime descriptor")
+    for command, module in tuples:
+        expected_target = f"{module}.check:main"
+        if wheel_scripts.get(command) != expected_target:
+            raise SystemExit(
+                f"{workflow}: console script {command!r} must resolve to {expected_target!r}, "
+                f"found {wheel_scripts.get(command)!r}"
+            )
+        candidates = (bin_dir / command, bin_dir / f"{command}.exe")
+        if not any(path.is_file() and os.access(path, os.X_OK) for path in candidates):
+            raise SystemExit(
+                f"{workflow}: installed launcher for {command!r} is missing in {bin_dir}"
+            )
+PY4
+
 echo "== isolated CI runtime installation regression =="
 "$PY" "$ROOT/tests/ci-runtime-isolation.test.py"
 
