@@ -28,7 +28,7 @@
     "nonGoals": [
       "Modifying production packaging definitions, workflow templates, or old release tags."
     ],
-    "complexity": "XS",
+    "complexity": "S",
     "estimatedMinutes": 15,
     "budgets": {
       "maxImplementationFiles": 1,
