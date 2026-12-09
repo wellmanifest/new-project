@@ -14,7 +14,8 @@
     "project/TICKETS.md",
     ".github/workflows/standard-release.yml",
     "tests/standard_release_workflow_test.py",
-    "docs/RELEASES.md"
+    "docs/RELEASES.md",
+    "tests/wellman-package.test.sh"
   ],
   "forbiddenPaths": [
     "project/ticket-*/user-*.md"
@@ -49,7 +50,8 @@
           "paths": [
             ".github/workflows/standard-release.yml",
             "tests/standard_release_workflow_test.py",
-            "docs/RELEASES.md"
+            "docs/RELEASES.md",
+            "tests/wellman-package.test.sh"
           ]
         }
       ],
@@ -68,7 +70,8 @@
       {
         "criterion": "AC-01",
         "commands": [
-          "python3 -m pytest -q tests/standard_release_workflow_test.py"
+          "python3 -m pytest -q tests/standard_release_workflow_test.py",
+          "bash tests/wellman-package.test.sh"
         ],
         "evidence": "Workflow shape, triggers and idempotent publish contract pinned."
       },

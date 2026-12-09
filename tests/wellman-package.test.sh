@@ -195,4 +195,7 @@ echo "== isolated CI runtime installation regression =="
 echo "== detached PR workflow regression with the installed runtime =="
 "$PY" "$ROOT/tests/ci-pr-range.test.py"
 
+echo "== canonical standard Release workflow (ticket-501) =="
+python3 "$ROOT/tests/standard_release_workflow_test.py"
+
 echo "wellman package: PASS"
