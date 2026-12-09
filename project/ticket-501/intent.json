@@ -33,7 +33,7 @@
       "Publishing a new standard version from this ticket."
     ],
     "complexity": "S",
-    "estimatedMinutes": 45,
+    "estimatedMinutes": 30,
     "budgets": {
       "maxImplementationFiles": 30,
       "maxAffectedComponents": 3,
