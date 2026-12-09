@@ -1,0 +1,95 @@
+# Publish the canonical standard GitHub Release for an immutable vX.Y.Z tag.
+#
+# Adopters (`goal governance adopt`, create_adoption_lock.py) trust a standard
+# revision only when the annotated tag vX.Y.Z peels to it and a final GitHub
+# Release exists on exactly that tag. A tag pushed without its Release (as
+# happened for 0.20.170 and 0.20.171) leaves the revision unadoptable, so the
+# Release is created here for every verified standard tag. The job never
+# creates, moves or deletes a tag; it is idempotent and refuses drafts,
+# prereleases and releases bound to another tag. `goal -a` remains compatible:
+# it edits an already existing Release.
+name: standard-release
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing annotated standard tag to publish (e.g. v0.20.171)"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: standard-release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Verify tag and publish canonical Release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Verify standard tag
+        id: verify
+        env:
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+          BASE_REF: refs/remotes/origin/main
+        run: |
+          set -euo pipefail
+          if ! printf '%s' "$TAG" | grep -Eq '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'; then
+            echo "::error::not a canonical standard tag: $TAG"; exit 1
+          fi
+          git fetch --no-tags origin "+refs/heads/main:$BASE_REF" >/dev/null 2>&1 || true
+          if [ "$(git cat-file -t "refs/tags/$TAG" 2>/dev/null)" != "tag" ]; then
+            echo "::error::$TAG must be an existing annotated tag"; exit 1
+          fi
+          sha="$(git rev-parse "refs/tags/$TAG^{commit}")"
+          version="$(git show "$sha:VERSION" | tr -d '[:space:]')"
+          if [ "v$version" != "$TAG" ]; then
+            echo "::error::$TAG peels to $sha whose VERSION is $version"; exit 1
+          fi
+          if ! git merge-base --is-ancestor "$sha" "$BASE_REF"; then
+            echo "::error::$TAG ($sha) is not integrated into main"; exit 1
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Publish canonical Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.verify.outputs.tag }}
+          SHA: ${{ steps.verify.outputs.sha }}
+          VERSION: ${{ steps.verify.outputs.version }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if existing="$(gh api "repos/$REPO/releases/tags/$TAG" 2>/dev/null)"; then
+            state="$(printf '%s' "$existing" | jq -r '[.tag_name, .draft, .prerelease, (.published_at // "")] | @tsv')"
+            IFS=$'\t' read -r name draft prerelease published <<<"$state"
+            if [ "$name" != "$TAG" ] || [ "$draft" != "false" ] || [ "$prerelease" != "false" ] || [ -z "$published" ]; then
+              echo "::error::existing Release for $TAG is not a final release on that tag; fix it explicitly"; exit 1
+            fi
+            echo "Release $TAG already published at $published"; exit 0
+          fi
+          # Latest only when no higher standard version already has a Release.
+          highest="$(gh api "repos/$REPO/releases?per_page=100" --paginate --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name' \
+            | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sed 's/^v//' | sort -V | tail -n1 || true)"
+          latest=true
+          if [ -n "$highest" ] && [ "$(printf '%s\n%s\n' "$highest" "$VERSION" | sort -V | tail -n1)" != "$VERSION" ]; then
+            latest=false
+          fi
+          notes="$(printf 'Standard release %s.\n\nSource revision: %s\n\nAdopt with:\n\n    goal governance adopt --source-revision %s --target-root . --check\n' "$TAG" "$SHA" "$SHA")"
+          gh release create "$TAG" -R "$REPO" --verify-tag --title "new-project $TAG" --notes "$notes" --latest="$latest"
+          created="$(gh api "repos/$REPO/releases/tags/$TAG" --jq '[.tag_name, .draft, .prerelease] | @tsv')"
+          [ "$created" = "$TAG"$'\t'"false"$'\t'"false" ] || { echo "::error::Release verification failed: $created"; exit 1; }

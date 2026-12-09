@@ -72,6 +72,39 @@ Brak `goal.yaml`, brak `--delivery-mode`, niedozwolony tryb albo niezielona
 bramka zatrzymują publikację. Nie wolno wtedy przechodzić na surowe `git push`,
 `twine`, `npm publish`, `cargo publish` lub `gh release create` jako obejście.
 
+## Kanoniczny GitHub Release dla każdego taga `vX.Y.Z`
+
+Adopter (`goal governance adopt`, `create_adoption_lock.py`) ufa rewizji
+standardu tylko wtedy, gdy annotowany tag `vX.Y.Z` wskazuje dokładnie na nią
+**i** na tym samym tagu istnieje finalny GitHub Release. Wydania 0.20.169–0.20.171
+miały tag (albo tylko release pakietu `wellmanifest-governance-vX.Y.Z` z
+`wellman-publish.yml`), ale bez Release na `vX.Y.Z`, więc żadnej z tych rewizji
+nie dało się zaadoptować (`the canonical standard has no verifiable published
+GitHub Release`).
+
+Workflow `.github/workflows/standard-release.yml` zamyka tę lukę:
+
+- uruchamia się przy wypchnięciu taga `vX.Y.Z` oraz ręcznie (`workflow_dispatch`
+  z wejściem `tag`) dla już istniejących tagów;
+- odmawia nazw spoza `vMAJOR.MINOR.PATCH`, tagów lekkich, tagów, których
+  `VERSION` nie równa się wersji taga, oraz commitów niezintegrowanych z `main`;
+- nigdy nie tworzy, nie przesuwa ani nie usuwa taga (`gh release create --verify-tag`);
+- jest idempotentny: istniejący finalny Release na tym tagu kończy job sukcesem,
+  a draft, prerelease lub Release na innym tagu — błędem do jawnej naprawy;
+- oznacza Release jako `latest` tylko, gdy żadna wyższa wersja standardu nie ma
+  już Release; release pakietu (`wellmanifest-governance-v*`) nigdy nie jest
+  `latest`.
+
+`goal -a --delivery-mode direct-main` pozostaje zgodny: przy istniejącym
+Release jedynie aktualizuje jego metadane. Uzupełnienie brakującego Release
+dla istniejącego taga wykonuje się wyłącznie przez ten workflow:
+
+```bash
+gh workflow run standard-release.yml -R wellmanifest/new-project -f tag=v0.20.171
+```
+
+Ręczne `gh release create` nadal nie jest dozwolonym obejściem.
+
 ## Historyczna procedura ręczna wydania 0.10.0
 
 Poniższy zapis zachowuje odtwarzalny dowód sposobu publikacji `v0.10.0`.
