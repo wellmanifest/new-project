@@ -1,0 +1,94 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-502",
+  "summary": "Fresh bootstrap scope controllers accept bases that track only non-native .governance artifacts",
+  "workstream": "governance",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P2",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-502/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "scripts/bootstrap_packaging_scope.py",
+    "scripts/bootstrap_adoption_split.py",
+    "tests/bootstrap_packaging_scope_test.py",
+    "tests/bootstrap_adoption_split_test.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "d469ef54181517db5eace0259bb9a3845ad1907c",
+    "targetBranch": "main",
+    "outcome": "Fresh bootstrap scope controllers use the adopter's four native carriers to decide whether a base already has governance, so goal-published repositories can complete first adoption (#715 item 1).",
+    "nonGoals": [
+      "Changing the adopter or allocator predicates (ticket-478 scope)",
+      "Adding container files to first-adoption scope (#715 item 2)",
+      "Publishing a release"
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 30,
+    "budgets": {
+      "maxImplementationFiles": 30,
+      "maxAffectedComponents": 3,
+      "maxPublicInterfaceChanges": 3,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Add NATIVE_GOVERNANCE_CARRIERS and native_governance_at() to bootstrap_packaging_scope.py; use it in the fresh packaging branch and in bootstrap_adoption_split.py instead of ls-tree of the whole .governance directory.",
+      "components": [
+        {
+          "name": "governance",
+          "paths": [
+            "scripts/bootstrap_packaging_scope.py",
+            "scripts/bootstrap_adoption_split.py",
+            "tests/bootstrap_packaging_scope_test.py",
+            "tests/bootstrap_adoption_split_test.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Restore accepted base d469ef54181517db5eace0259bb9a3845ad1907c; revert pull request if verification fails."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python3 -m pytest -q tests/bootstrap_packaging_scope_test.py tests/bootstrap_adoption_split_test.py -k NativeGovernancePredicate"
+        ],
+        "evidence": "Non-native artifact accepted; every native carrier still refused."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "python3 -m pytest -q tests/bootstrap_packaging_scope_test.py tests/bootstrap_adoption_split_test.py -k 'carriers_match or shared_predicate'"
+        ],
+        "evidence": "Carrier list pinned to the adopter; split uses the shared predicate."
+      },
+      {
+        "criterion": "AC-03",
+        "commands": [
+          "python3 -m pytest -q tests/bootstrap_packaging_scope_test.py tests/bootstrap_adoption_split_test.py",
+          "./project/governance-check.sh"
+        ],
+        "evidence": "Controller suites and governance gate pass."
+      }
+    ]
+  }
+}

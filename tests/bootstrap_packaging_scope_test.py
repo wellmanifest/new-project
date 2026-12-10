@@ -367,5 +367,55 @@ class FirstAdoptionScopeTest(unittest.TestCase):
         self.assert_refused('Bootstrap payload changed')
 
 
+
+class NativeGovernancePredicateTest(unittest.TestCase):
+    """#715: a fresh base may track goal's non-native .governance artifacts."""
+
+    def setUp(self):
+        import subprocess
+        import tempfile
+        self.repo = Path(tempfile.mkdtemp(prefix='native-governance-'))
+        self.addCleanup(shutil.rmtree, self.repo, True)
+        self.run_git = lambda *args: subprocess.run(
+            ['git', '-C', str(self.repo), *args], check=True, capture_output=True, text=True).stdout.strip()
+        self.run_git('init', '--quiet', '-b', 'main')
+        self.run_git('config', 'user.email', 'fixture@example.invalid')
+        self.run_git('config', 'user.name', 'fixture')
+        spec = importlib.util.spec_from_file_location('scope_predicate', ROOT / 'scripts/bootstrap_packaging_scope.py')
+        self.scope = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.scope)
+
+    def commit(self, name, text):
+        path = self.repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        self.run_git('add', name)
+        self.run_git('commit', '--quiet', '-m', name)
+        return self.run_git('rev-parse', 'HEAD')
+
+    def test_goal_delivery_events_alone_is_not_native_governance(self):
+        head = self.commit('.governance/delivery-events.jsonl', '{"event":"published"}\n')
+        self.assertFalse(self.scope.native_governance_at(self.repo, head))
+
+    def test_each_native_carrier_is_committed_governance(self):
+        base = self.commit('README.md', 'fixture\n')
+        self.assertFalse(self.scope.native_governance_at(self.repo, base))
+        for name in self.scope.NATIVE_GOVERNANCE_CARRIERS:
+            with self.subTest(name=name):
+                self.run_git('reset', '--quiet', '--hard', base)
+                head = self.commit('.governance/' + name, '{}\n')
+                self.assertTrue(self.scope.native_governance_at(self.repo, head))
+
+    def test_carriers_match_the_pinned_adopter_fresh_precondition(self):
+        adopter = (ROOT / 'scripts/create_adoption_lock.py').read_text()
+        carriers = '(' + ', '.join(repr(name).replace("'", '"') for name in self.scope.NATIVE_GOVERNANCE_CARRIERS) + ')'
+        self.assertIn('for name in ' + carriers + ':', adopter)
+
+    def test_split_controller_uses_the_shared_predicate(self):
+        split = (ROOT / 'scripts/bootstrap_adoption_split.py').read_text()
+        self.assertIn('scope.native_governance_at(root, base)', split)
+        self.assertNotIn("'ls-tree', base, '--', '.governance'", split)
+
+
 if __name__ == '__main__':
     unittest.main()
