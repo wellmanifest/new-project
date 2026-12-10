@@ -124,6 +124,17 @@ deklarować `image:`. Tagi, `latest`, `${IMAGE}` i skrócone/uppercase digesty
 kończą się `GOV-DOCKER-002`. Kontrola działa offline i nie rozwiązuje tagów
 przez registry.
 
+Pierwsza natywna adopcja (bootstrap `fresh` lub `legacy-scaffold`) może dodać
+do zakresu swojego ticketu istniejące pliki kontenerowe, żeby je przypiąć:
+`bootstrap_packaging_scope.py` przyjmuje w `paths` nazwy z
+`docker.dockerfiles`/`docker.composeFiles` zainstalowanego
+`.governance/manifest.json`, którego bajty muszą zgadzać się z receiptem
+instalatora. Nazwa musi mieć kształt pliku kontenerowego w katalogu głównym
+(`Dockerfile`, `Dockerfile.<x>`, `<x>.Dockerfile`, `compose[.<x>].y(a)ml`,
+`docker-compose[.<x>].y(a)ml`), a plik musi być zatwierdzony i niezmieniony w
+`HEAD`. Kontroler zmienia tylko intencję i lease; samo przypięcie digestów jest
+zwykłą zmianą ticketu, sprawdzaną przez bramki i niezależny przegląd (#715).
+
 Tylko `IN_PROGRESS` oznacza aktywnego właściciela implementacji i rezerwuje
 workstream oraz `allowedPaths`. `BACKLOG`, `PLAN` i `BLOCKED` zachowują plan,
 zależności i dowody, ale nie blokują kolejki. Przed zmianą kodu taki ticket musi

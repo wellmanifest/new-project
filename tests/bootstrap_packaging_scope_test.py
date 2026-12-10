@@ -27,7 +27,8 @@ class PackagingScopeTest(unittest.TestCase):
         self.git('reset', '--hard', 'HEAD')
         self.git('clean', '-fdx')
         (self.primary / 'pyproject.toml').write_text('[project]\nname = "fixture"\nversion = "0.1.0"\n')
-        self.git('add', 'pyproject.toml')
+        (self.primary / 'Dockerfile').write_text('FROM python:3.13-slim\n')
+        self.git('add', 'pyproject.toml', 'Dockerfile')
         self.git('commit', '--quiet', '-m', 'Existing Python package')
         self.head = self.git('rev-parse', 'HEAD')
         package_files = ('scripts/bootstrap_packaging_scope.py', 'governance/package-manifest.json',
@@ -115,6 +116,49 @@ class PackagingScopeTest(unittest.TestCase):
         self.assertEqual((self.root / 'pyproject.toml').read_bytes(), self.before['package'])
         self.assertFalse(result['grantsMergeAuthority'])
         self.assertEqual(self.amend(apply=True)['writerEnvironment'], result['writerEnvironment'])
+
+    def test_manifest_declared_container_file_joins_scope_unchanged(self):
+        self.request['paths'] = ['pyproject.toml', 'Dockerfile']; self.save()
+        result = self.amend(apply=True)
+        intent = json.loads(self.intent.read_text())
+        self.assertEqual(intent['allowedPaths'][-2:], ['pyproject.toml', 'Dockerfile'])
+        self.assertEqual((self.root / 'Dockerfile').read_text(), 'FROM python:3.13-slim\n')
+        self.assertFalse(result['grantsMergeAuthority'])
+
+    def test_container_scope_requires_declared_committed_unchanged_file(self):
+        # Declared by the default manifest but absent from the base.
+        self.request['paths'] = ['compose.yml']; self.save()
+        self.assert_refused(apply=True)
+        # Container-shaped but not declared by the installed manifest.
+        self.request['paths'] = ['Dockerfile.dev']; self.save()
+        with self.assertRaisesRegex(PermissionError, 'path_is_not_published_packaging_marker'):
+            self.amend(apply=True)
+        self.request['paths'] = ['Dockerfile']; self.save()
+        (self.root / 'Dockerfile').write_text('FROM python:latest\n')
+        with self.assertRaisesRegex(PermissionError, 'packaging_source_changed'):
+            self.amend(apply=True)
+        self.assertEqual(self.intent.read_bytes(), self.before['intent'])
+        (self.root / 'Dockerfile').write_text('FROM python:3.13-slim\n')
+
+    def test_rewritten_manifest_cannot_declare_product_source_as_container(self):
+        path = self.root / '.governance/manifest.json'
+        manifest = json.loads(path.read_text())
+        manifest['docker']['dockerfiles'].append('Dockerfile.dev')
+        path.write_text(json.dumps(manifest))
+        self.request['paths'] = ['Dockerfile.dev']; self.save()
+        with self.assertRaisesRegex(PermissionError, 'container_contract_unbound'):
+            self.amend(apply=True)
+        self.assertEqual(self.lease.read_bytes(), self.before['lease'])
+        self.assertEqual(self.intent.read_bytes(), self.before['intent'])
+
+    def test_container_file_shape_is_closed(self):
+        shape = self.module().CONTAINER_FILE
+        for name in ('Dockerfile', 'Dockerfile.e2e', 'api.Dockerfile', 'compose.yml', 'compose.yaml',
+                     'compose.e2e.yml', 'docker-compose.yml', 'docker-compose.test.yaml'):
+            self.assertTrue(shape.fullmatch(name), name)
+        for name in ('pyproject.toml', 'auth.py', 'Dockerfile.e2e.sh', 'compose.json', 'mycompose.yml',
+                     'Makefile', 'Containerfile', 'src/Dockerfile'):
+            self.assertFalse(shape.fullmatch(name), name)
 
     def test_plan_is_read_only(self):
         self.assertEqual(self.amend(apply=False)['status'], 'planned')

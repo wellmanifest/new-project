@@ -43,6 +43,31 @@ NATIVE_GOVERNANCE_CARRIERS = ('manifest.json', 'manifest.lock.json',
                               'manifest.base.json', 'package-manifest.json')
 
 
+# Container prerequisites (#715 item 2): a first adoption must pin existing
+# images (GOV-DOCKER-002) but no ticket owns those files yet. Only names that
+# the installer-bound .governance/manifest.json declares under docker and that
+# have a container file shape at the repository root can join the scope.
+CONTAINER_FILE = re.compile(
+    r'(?:Dockerfile(?:\.[A-Za-z0-9_-]+)?|[A-Za-z0-9_-]+\.Dockerfile'
+    r'|(?:docker-)?compose(?:\.[A-Za-z0-9_-]+)?\.ya?ml)')
+
+
+def container_prerequisites(root, files):
+    """Return the manifest-declared container files this bootstrap may scope."""
+    manifest_path = '.governance/manifest.json'
+    manifest_raw = raw(root / manifest_path)
+    require(files.get(manifest_path) == sha(manifest_raw), 'container_contract_unbound')
+    docker = store.decode(manifest_raw).get('docker')
+    require(isinstance(docker, dict), 'container_contract_invalid')
+    names = set()
+    for key in ('dockerfiles', 'composeFiles'):
+        values = docker.get(key, [])
+        require(isinstance(values, list) and all(isinstance(value, str) for value in values),
+                'container_contract_invalid')
+        names.update(value for value in values if CONTAINER_FILE.fullmatch(value))
+    return names
+
+
 def native_governance_at(root, revision):
     """Return whether *revision* commits any native governance carrier."""
     names = ['.governance/' + name for name in NATIVE_GOVERNANCE_CARRIERS]
@@ -115,7 +140,10 @@ def pinned_packaging(root, primary, request):
     contract = store.decode(contract_raw).get('packaging', {})
     require(isinstance(contract, dict), 'packaging_contract_invalid')
     markers = {row.get('marker') for row in contract.values() if isinstance(row, dict)}
-    require(set(request['paths']) <= markers & SUPPORTED_MARKERS, 'path_is_not_published_packaging_marker')
+    allowed = markers & SUPPORTED_MARKERS
+    if not set(request['paths']) <= allowed:
+        allowed = allowed | container_prerequisites(root, files)
+    require(set(request['paths']) <= allowed, 'path_is_not_published_packaging_marker')
     if receipt['bootstrapKind'] == 'legacy-scaffold':
         start.bootstrap_scaffold_at_head(root, request['headSha'])
     else:
