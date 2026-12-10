@@ -31,7 +31,7 @@
       "Creating, moving or pushing tags"
     ],
     "complexity": "XS",
-    "estimatedMinutes": 15,
+    "estimatedMinutes": 10,
     "budgets": {
       "maxImplementationFiles": 30,
       "maxAffectedComponents": 3,
