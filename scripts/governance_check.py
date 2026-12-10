@@ -2349,6 +2349,43 @@ WELLMAN_SCAFFOLD_VERSION_RE = re.compile(
 )
 
 
+CONTAINER_FILE_RE = re.compile(
+    r"(?:Dockerfile(?:\.[A-Za-z0-9_-]+)?|[A-Za-z0-9_-]+\.Dockerfile"
+    r"|(?:docker-)?compose(?:\.[A-Za-z0-9_-]+)?\.ya?ml)"
+)
+
+
+def initial_adoption_container_paths(root: Path, base: str, manifest: dict[str, Any]) -> set[str]:
+    """Pre-existing container files a first adoption must pin (GOV-DOCKER-002).
+
+    GOV-DOCKER-002 checks every manifest-declared Dockerfile/Compose file even
+    when docker.required is false, and no ticket can own them before adoption.
+    Only root files of a closed container shape that are already committed at
+    the accepted base, with no native governance there, are bound (#715).
+    """
+    if not isinstance(base, str) or re.fullmatch(r"[a-f0-9]{40}", base) is None:
+        return set()
+    native = [".governance/manifest.lock.json", ".governance/package-manifest.json",
+              ".governance/manifest.base.json"]
+    if git_output(root, ["ls-tree", "-z", base, "--", *native]):
+        return set()
+    docker = manifest.get("docker", {})
+    if not isinstance(docker, dict):
+        return set()
+    paths: set[str] = set()
+    for field in ("dockerfiles", "composeFiles"):
+        candidates = docker.get(field, [])
+        if not isinstance(candidates, list):
+            continue
+        for name in candidates:
+            if not isinstance(name, str) or CONTAINER_FILE_RE.fullmatch(name) is None:
+                continue
+            row = git_output(root, ["ls-tree", "-z", base, "--", name])
+            if row.split(b" ", 1)[0] in {b"100644", b"100755"} and row.endswith(b"\t" + name.encode() + b"\0"):
+                paths.add(name)
+    return paths
+
+
 def initial_adoption_seed_paths(root: Path, base: str, revision: str,
                                 manifest: dict[str, Any]) -> set[str]:
     """Closed required seeds; neither existing ownership nor writer authority."""
@@ -2428,6 +2465,11 @@ def atomic_adoption_binding_paths(
                 root, delivery.get("acceptedBaseSha"), revision, manifest))
         except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
             pass  # Incomplete seed evidence grants no cross-workstream scope.
+        try:
+            bindings.update(initial_adoption_container_paths(
+                root, delivery.get("acceptedBaseSha"), manifest))
+        except (OSError, ValueError, TypeError, subprocess.SubprocessError):
+            pass  # Unproven container evidence grants no cross-workstream scope.
     return bindings
 
 
