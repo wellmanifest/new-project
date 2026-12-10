@@ -35,6 +35,18 @@ SUPPORTED_MARKERS = frozenset({'pyproject.toml', 'package.json'})
 ADOPTION_CONTROLS = frozenset({'.gitattributes', '.gitignore', 'CHANGELOG.md',
                                'VERSION', 'project.bat', 'project.sh'})
 BOOTSTRAP_RECEIPT = '.subactor/receipts/bootstrap-adoption.json'
+# The same four carriers the pinned adopter's --bootstrap-native-adoption
+# treats as committed native governance. Other tracked files under
+# .governance/ (for example goal's delivery-events.jsonl) are not governance
+# and must not turn a fresh base into an "existing governance" base (#715).
+NATIVE_GOVERNANCE_CARRIERS = ('manifest.json', 'manifest.lock.json',
+                              'manifest.base.json', 'package-manifest.json')
+
+
+def native_governance_at(root, revision):
+    """Return whether *revision* commits any native governance carrier."""
+    names = ['.governance/' + name for name in NATIVE_GOVERNANCE_CARRIERS]
+    return bool(store.git(root, 'ls-tree', '--name-only', revision, '--', *names))
 require, sha, encoded = store.require, store.sha, store.encoded
 
 
@@ -107,7 +119,7 @@ def pinned_packaging(root, primary, request):
     if receipt['bootstrapKind'] == 'legacy-scaffold':
         start.bootstrap_scaffold_at_head(root, request['headSha'])
     else:
-        require(not store.git(root, 'ls-tree', request['headSha'], '--', '.governance'), 'fresh_base_has_governance')
+        require(not native_governance_at(root, request['headSha']), 'fresh_base_has_governance')
     for name in request['paths']:
         content = raw(root / name)
         row = store.git(root, 'ls-tree', request['headSha'], '--', name)
