@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## [0.20.172] - 2026-12-10
+
+- Publish the canonical GitHub Release for every verified annotated `vX.Y.Z` standard tag integrated into `main` (`standard-release.yml`, tag push or dispatch backfill), so a raw tag push no longer leaves a revision unadoptable by Goal. [ticket-501]
+- Fresh bootstrap scope controllers judge "existing governance" by the adopter's four native carriers, so a base that tracks only Goal's `.governance/delivery-events.jsonl` can extend its first ticket's packaging scope. [ticket-502]
+- A first native adoption can add its committed, unchanged, manifest-declared Dockerfile/Compose files to the ticket scope through `bootstrap_packaging_scope.py` and pin them, so `GOV-DOCKER-002` no longer blocks adoption. [ticket-503]
+
 ## [0.20.171] - 2026-12-07
 
 - Seed the delivery contract scaffold automatically during ticket allocation when the manifest requires delivery contracts, eliminating manual bootstrap friction on fresh tickets. [ticket-490]

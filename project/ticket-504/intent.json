@@ -1,0 +1,88 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-504",
+  "summary": "Release new-project 0.20.172 with fresh-adoption scope fixes and canonical Release workflow",
+  "workstream": "governance",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P2",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-504/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "CHANGELOG.md",
+    "VERSION",
+    "governance/manifest.default.json",
+    "governance/manifest.hub.json",
+    "packages/wellman/pyproject.toml"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "667fc29492b2a956a358d02409a3cc4b0bc71ded",
+    "targetBranch": "main",
+    "outcome": "Consistent 0.20.172 release declarations covering ticket-501 through ticket-503 (canonical Release workflow, fresh-base native-carrier predicate, first-adoption container scope).",
+    "nonGoals": [
+      "Publishing tags, Releases or package artifacts from this source-preparation PR."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 20,
+    "budgets": {
+      "maxImplementationFiles": 30,
+      "maxAffectedComponents": 3,
+      "maxPublicInterfaceChanges": 3,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Bump the four version declarations and add the 0.20.172 CHANGELOG section; publication follows the merge through standard-release.yml on an annotated tag.",
+      "components": [
+        {
+          "name": "governance",
+          "paths": [
+            "CHANGELOG.md",
+            "VERSION",
+            "governance/manifest.default.json",
+            "governance/manifest.hub.json",
+            "packages/wellman/pyproject.toml"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Restore accepted base 667fc29492b2a956a358d02409a3cc4b0bc71ded; revert pull request if verification fails."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "bash tests/version-parity.test.sh",
+          "bash tests/wellman-package.test.sh"
+        ],
+        "evidence": "All four version declarations agree on 0.20.172 and the wellman package check passes."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "python3 -m pytest -q tests/adoption_release_auth_test.py",
+          "./project/governance-check.sh"
+        ],
+        "evidence": "Release authentication tests and governance gate pass."
+      }
+    ]
+  }
+}
