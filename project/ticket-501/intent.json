@@ -1,0 +1,94 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-501",
+  "summary": "Create the canonical vX.Y.Z GitHub Release for every standard tag",
+  "workstream": "governance",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-501/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    ".github/workflows/standard-release.yml",
+    "tests/standard_release_workflow_test.py",
+    "docs/RELEASES.md",
+    "tests/wellman-package.test.sh"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "9ae4a97db835782b331e85ecbc08bba7b2b3f4e7",
+    "targetBranch": "main",
+    "outcome": "Every verified annotated vX.Y.Z standard tag integrated into main has a final canonical GitHub Release, so adopters can pin it.",
+    "nonGoals": [
+      "Creating, moving or deleting tags.",
+      "Changing the wellmanifest-governance PyPI package release workflow.",
+      "Publishing a new standard version from this ticket."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 30,
+    "budgets": {
+      "maxImplementationFiles": 30,
+      "maxAffectedComponents": 3,
+      "maxPublicInterfaceChanges": 3,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "A dedicated tag-triggered and dispatchable workflow verifies the annotated tag, VERSION and main ancestry, then creates the Release idempotently with gh --verify-tag; tests execute the verify step from the workflow YAML.",
+      "components": [
+        {
+          "name": "governance",
+          "paths": [
+            ".github/workflows/standard-release.yml",
+            "tests/standard_release_workflow_test.py",
+            "docs/RELEASES.md",
+            "tests/wellman-package.test.sh"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Restore accepted base 9ae4a97db835782b331e85ecbc08bba7b2b3f4e7; revert pull request if verification fails."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python3 -m pytest -q tests/standard_release_workflow_test.py",
+          "bash tests/wellman-package.test.sh"
+        ],
+        "evidence": "Workflow shape, triggers and idempotent publish contract pinned."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "python3 -m pytest -q tests/standard_release_workflow_test.py"
+        ],
+        "evidence": "Verify step refuses lightweight, mismatched, non-canonical and unintegrated tags."
+      },
+      {
+        "criterion": "AC-03",
+        "commands": [
+          "./project/governance-check.sh"
+        ],
+        "evidence": "Governance gate passes."
+      }
+    ]
+  }
+}
