@@ -1,0 +1,95 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-503",
+  "summary": "First adoption can add manifest-declared container files to its scope",
+  "workstream": "governance",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P2",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-503/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "scripts/bootstrap_packaging_scope.py",
+    "tests/bootstrap_packaging_scope_test.py",
+    "docs/GOAL_ADOPTION.md",
+    "docs/GOVERNANCE_ENFORCEMENT.md"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "e209068d778a601aab364f8a63ee585065cb4335",
+    "targetBranch": "main",
+    "outcome": "A first native adoption can add its existing manifest-declared container files to the ticket scope through the packaging-scope controller and pin them, so GOV-DOCKER-002 no longer blocks adoption (#715 item 2).",
+    "nonGoals": [
+      "Relaxing GOV-DOCKER-002",
+      "Resolving or pinning digests automatically",
+      "Changing first-adoption control paths or the allocator",
+      "Publishing a release"
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 30,
+    "budgets": {
+      "maxImplementationFiles": 30,
+      "maxAffectedComponents": 3,
+      "maxPublicInterfaceChanges": 3,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Add CONTAINER_FILE and container_prerequisites() to bootstrap_packaging_scope.py: names from the receipt-bound .governance/manifest.json docker lists with a closed root container-file shape extend the allowed packaging paths; all existing committed-unchanged, lease, fencing and peer checks apply.",
+      "components": [
+        {
+          "name": "governance",
+          "paths": [
+            "scripts/bootstrap_packaging_scope.py",
+            "tests/bootstrap_packaging_scope_test.py",
+            "docs/GOAL_ADOPTION.md",
+            "docs/GOVERNANCE_ENFORCEMENT.md"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Restore accepted base e209068d778a601aab364f8a63ee585065cb4335; revert pull request if verification fails."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python3 -m pytest -q tests/bootstrap_packaging_scope_test.py -k container_file_joins"
+        ],
+        "evidence": "Dockerfile joins scope with pyproject.toml, bytes unchanged."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "python3 -m pytest -q tests/bootstrap_packaging_scope_test.py -k 'container_scope_requires or rewritten_manifest or shape_is_closed'"
+        ],
+        "evidence": "Undeclared, absent, changed and unbound-manifest cases refused with specific diagnostics."
+      },
+      {
+        "criterion": "AC-03",
+        "commands": [
+          "python3 -m pytest -q tests/bootstrap_packaging_scope_test.py tests/bootstrap_adoption_split_test.py",
+          "./project/governance-check.sh"
+        ],
+        "evidence": "Controller suites and governance gate pass."
+      }
+    ]
+  }
+}

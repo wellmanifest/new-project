@@ -117,6 +117,12 @@ pierwszy ticket w repozytorium docelowym:
   --workstream governance
 ```
 
+Jeżeli istniejące `pyproject.toml`/`package.json` albo zadeklarowane w
+manifeście pliki Dockerfile i Compose trzeba zmienić (`GOV-PACKAGING-*`,
+`GOV-DOCKER-002`), a przed adopcją żaden ticket ich nie posiadał, dodaj je do
+zakresu tego pierwszego ticketu kontrolerem `bootstrap_packaging_scope.py`
+(zob. [GOVERNANCE_ENFORCEMENT.md](GOVERNANCE_ENFORCEMENT.md)).
+
 Uzupełnij ticket, `intent.json` i `TODO.md`, po czym zatrzymaj się w
 `WAIT_FOR_APPROVAL`. Dopiero po zatwierdzeniu zakresu przejdź do
 `IN_PROGRESS`/`EDIT` i uruchom:
