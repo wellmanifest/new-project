@@ -1,7 +1,10 @@
 name: governance-standard-ci
 
 on:
+  # Pull requests are validated by the pull_request run; a second push run on
+  # the same ticket-branch commit only doubled the ~13 minute suite.
   push:
+    branches: [main]
   pull_request:
 
 permissions:
