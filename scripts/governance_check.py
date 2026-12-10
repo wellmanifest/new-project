@@ -1372,7 +1372,8 @@ def git_output(root: Path, args: list[str]) -> bytes:
     ).stdout
 
 
-def changed_paths(root: Path, base: str | None, head: str, explicit: list[str]) -> list[str]:
+def changed_paths(root: Path, base: str | None, head: str, explicit: list[str],
+                  include_worktree: bool = False) -> list[str]:
     if explicit:
         normalized = sorted({path.replace("\\", "/").removeprefix("./") for path in explicit if path})
         for path in normalized:
@@ -1381,6 +1382,11 @@ def changed_paths(root: Path, base: str | None, head: str, explicit: list[str]) 
     try:
         if base:
             raw = git_output(root, ["diff", "--name-only", "-z", f"{base}...{head}"])
+            if include_worktree:
+                # A bare local run before the first commit must judge the same
+                # work its PR will carry, not an empty committed range.
+                raw += git_output(root, ["diff", "--name-only", "-z", "HEAD"])
+                raw += git_output(root, ["ls-files", "--others", "--exclude-standard", "-z"])
             paths = raw.decode("utf-8", "surrogateescape").split("\0")
         else:
             tracked = git_output(root, ["diff", "--name-only", "-z", "HEAD"])
@@ -5284,7 +5290,8 @@ def resolve_changed_paths(
     report: Report,
 ) -> list[str]:
     try:
-        return changed_paths(root, base, args.head, args.changed_file)
+        return changed_paths(root, base, args.head, args.changed_file,
+                             include_worktree=getattr(args, "include_worktree", False))
     except (RuntimeError, ValueError) as error:
         report.add(
             "GOV-DIFF-001", str(error),
@@ -5577,6 +5584,7 @@ def compute_preflight_cache_key(
         "head_sha": head_sha,
         "base_sha": base_sha,
         "dirty_digest": dirty_digest,
+        "include_worktree": bool(getattr(args, "include_worktree", False)),
         "manifest_sha": manifest_sha,
         "lock_sha": file_sha256_or_none(lock_path),
         "profiles_sha": file_sha256_or_none(profiles_path),
@@ -5815,8 +5823,10 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError:
         pass
 
+    args.include_worktree = False
     if args.infer_ticket_base and args.base is None and not args.changed_file:
         args.base = infer_ticket_branch_base(root, manifest_path, args.head, report)
+        args.include_worktree = bool(args.base) and args.head == "HEAD"
 
     if cache_allowed and manifest_path and manifest_path.is_file():
         cache_key = compute_preflight_cache_key(

@@ -1,0 +1,92 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-507",
+  "summary": "Shorten the governance feedback loop: local gate sees uncommitted work, CI runs once per PR commit",
+  "workstream": "governance",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P2",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-507/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "scripts/governance_check.py",
+    "packages/wellman/src/wellman/_bundled/governance_check.py",
+    ".github/workflows/ci.yml",
+    "governance/required-checks.json",
+    "tests/ticket_branch_base_test.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "725e560b3656e1ad76101dbc0ff8ee03f2773124",
+    "targetBranch": "main",
+    "outcome": "Shorten the governance feedback loop: local gate sees uncommitted work, CI runs once per PR commit",
+    "nonGoals": [
+      "Splitting the CI test job or changing required check names.",
+      "Changing explicit --base/--head or CI-mode gate semantics."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 30,
+    "budgets": {
+      "maxImplementationFiles": 5,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 2,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Bounded delivery scaffold for ticket-507 (governance); refine before implementation if scope expands.",
+      "components": [
+        {
+          "name": "governance",
+          "paths": [
+            "scripts/governance_check.py",
+            "packages/wellman/src/wellman/_bundled/governance_check.py",
+            ".github/workflows/ci.yml",
+            "governance/required-checks.json",
+            "tests/ticket_branch_base_test.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [
+        "governance_check: a bare --infer-ticket-base run on HEAD also validates tracked and untracked worktree changes",
+        "ci.yml: push runs only on main; ticket branches are validated by pull_request"
+      ],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Restore accepted base 725e560b3656e1ad76101dbc0ff8ee03f2773124; revert pull request if verification fails."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python3 tests/ticket_branch_base_test.py",
+          "python3 tests/governance-preflight-cache.test.py"
+        ],
+        "evidence": "Inferred local range includes worktree changes; cache key separates the mode."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "bash tests/required-checks.test.sh",
+          "./project/governance-check.sh"
+        ],
+        "evidence": "Required checks remain bound to pull_request; governance gate passes."
+      }
+    ]
+  }
+}
