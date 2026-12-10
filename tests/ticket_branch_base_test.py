@@ -92,6 +92,27 @@ class TicketBranchBaseTest(unittest.TestCase):
                 gc.main(base_args + extra)
         self.assertEqual(seen, [self.base, None, "HEAD", None])
 
+    def test_inferred_range_includes_uncommitted_and_untracked_work(self):
+        # A bare run before the first commit must not pass an empty range.
+        (self.root / "implementation.txt").write_text("edited\n")
+        (self.root / "new-file.txt").write_text("new\n")
+        self.assertEqual(gc.changed_paths(self.root, self.base, "HEAD", []), ["implementation.txt"])
+        self.assertEqual(gc.changed_paths(self.root, self.base, "HEAD", [], include_worktree=True),
+                         ["implementation.txt", "new-file.txt"])
+
+    def test_only_inferred_head_runs_include_the_worktree(self):
+        seen = []
+        def capture(args, root, manifest, report):
+            seen.append((args.base, args.include_worktree))
+        base_args = ["--root", str(self.root), "--manifest", "manifest.json", "--no-cache", "--format", "json"]
+        with patch.object(gc, "run_governance_checks", side_effect=capture), patch.object(gc, "write_report"), \
+                patch.object(gc, "load_manifest", return_value={}), \
+                redirect_stderr(io.StringIO()):
+            for extra in (["--infer-ticket-base"], ["--infer-ticket-base", "--base", self.base],
+                          ["--infer-ticket-base", "--head", "HEAD~0"], []):
+                gc.main(base_args + extra)
+        self.assertEqual(seen, [(self.base, True), (self.base, False), (self.base, False), (None, False)])
+
     def test_managed_wrappers_request_inference(self):
         for name in ("project/governance-check.sh", "project/governance-check.bat"):
             text = (ROOT / name).read_text()
