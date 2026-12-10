@@ -50,6 +50,9 @@ jobs:
             echo "::error::not a canonical standard tag: $TAG"; exit 1
           fi
           git fetch --no-tags origin "+refs/heads/main:$BASE_REF" >/dev/null 2>&1 || true
+          # On a tag push actions/checkout stores even an annotated tag as a
+          # lightweight ref (actions/checkout#290); read the tag object from origin.
+          git fetch --no-tags origin "+refs/tags/$TAG:refs/tags/$TAG" >/dev/null 2>&1 || true
           if [ "$(git cat-file -t "refs/tags/$TAG" 2>/dev/null)" != "tag" ]; then
             echo "::error::$TAG must be an existing annotated tag"; exit 1
           fi

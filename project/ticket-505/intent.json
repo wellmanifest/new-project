@@ -1,0 +1,88 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-505",
+  "summary": "Standard Release workflow refetches the annotated tag on tag-push events",
+  "workstream": "governance",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P2",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-505/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    ".github/workflows/standard-release.yml",
+    "tests/standard_release_workflow_test.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "300dc07dae400311b0054e374d7d73a733fd8c8d",
+    "targetBranch": "main",
+    "outcome": "Tag-push runs of standard-release.yml verify the annotated tag object from origin instead of the lightweight ref actions/checkout leaves, so every future vX.Y.Z push publishes or confirms its canonical Release.",
+    "nonGoals": [
+      "Rewriting the v0.20.172 Release notes",
+      "Creating, moving or pushing tags"
+    ],
+    "complexity": "XS",
+    "estimatedMinutes": 15,
+    "budgets": {
+      "maxImplementationFiles": 30,
+      "maxAffectedComponents": 3,
+      "maxPublicInterfaceChanges": 3,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Fetch +refs/tags/$TAG from origin (no tags otherwise) in the verify step before the annotated-tag check.",
+      "components": [
+        {
+          "name": "governance",
+          "paths": [
+            ".github/workflows/standard-release.yml",
+            "tests/standard_release_workflow_test.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Restore accepted base 300dc07dae400311b0054e374d7d73a733fd8c8d; revert pull request if verification fails."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python3 -m pytest -q tests/standard_release_workflow_test.py -k refetched"
+        ],
+        "evidence": "Flattened annotated tag passes."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "python3 -m pytest -q tests/standard_release_workflow_test.py"
+        ],
+        "evidence": "Lightweight origin tag refused; shape guards pass."
+      },
+      {
+        "criterion": "AC-03",
+        "commands": [
+          "./project/governance-check.sh"
+        ],
+        "evidence": "Governance gate passes."
+      }
+    ]
+  }
+}
