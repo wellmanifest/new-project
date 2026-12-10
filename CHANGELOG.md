@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## [0.20.173] - 2026-12-10
+
+- `standard-release.yml` re-fetches the pushed tag from origin before verifying it is annotated, because `actions/checkout` flattens annotated tags into lightweight refs on tag-push runs; a lightweight tag on origin is still refused. [ticket-505]
+- A first native governance adoption binds its pre-existing, committed, manifest-declared root Dockerfile/Compose files to the governance ticket regardless of `docker.required`, so pinning them for `GOV-DOCKER-002` no longer trips `GOV-WORKSTREAM-003`. [ticket-506]
+- A bare local gate run on a ticket branch (`--infer-ticket-base`) also validates uncommitted and untracked work, so a contract violation fails locally instead of one CI round later; ticket-branch pushes no longer run CI a second time beside the `pull_request` run. [ticket-507]
+
 ## [0.20.172] - 2026-12-10
 
 - Publish the canonical GitHub Release for every verified annotated `vX.Y.Z` standard tag integrated into `main` (`standard-release.yml`, tag push or dispatch backfill), so a raw tag push no longer leaves a revision unadoptable by Goal. [ticket-501]
