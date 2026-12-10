@@ -1,0 +1,96 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-506",
+  "summary": "Initial adoption binds pre-existing manifest-declared container files to the governance ticket",
+  "workstream": "governance",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P2",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-506/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "scripts/governance_check.py",
+    "packages/wellman/src/wellman/_bundled/governance_check.py",
+    "tests/adoption_container_bindings_test.py",
+    "tests/adoption-fresh-bootstrap.test.sh"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "300dc07dae400311b0054e374d7d73a733fd8c8d",
+    "targetBranch": "main",
+    "outcome": "An initial governance adoption owns the pre-existing, manifest-declared container files it must pin for GOV-DOCKER-002, independent of docker.required, so first adoption no longer fails GOV-WORKSTREAM-003.",
+    "nonGoals": [
+      "Changing GOV-DOCKER-002",
+      "Binding container files for upgrades or non-governance tickets",
+      "Publishing a release"
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 30,
+    "budgets": {
+      "maxImplementationFiles": 30,
+      "maxAffectedComponents": 3,
+      "maxPublicInterfaceChanges": 3,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Add CONTAINER_FILE_RE and initial_adoption_container_paths() to governance_check.py and call it in atomic_adoption_binding_paths next to the initial seed bindings; mirror the change in the bundled wellman copy.",
+      "components": [
+        {
+          "name": "governance",
+          "paths": [
+            "scripts/governance_check.py",
+            "packages/wellman/src/wellman/_bundled/governance_check.py",
+            "tests/adoption_container_bindings_test.py",
+            "tests/adoption-fresh-bootstrap.test.sh"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Restore accepted base 300dc07dae400311b0054e374d7d73a733fd8c8d; revert pull request if verification fails."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python3 -m pytest -q tests/adoption_container_bindings_test.py"
+        ],
+        "evidence": "Committed declared container files bound without docker.required."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "python3 -m pytest -q tests/adoption_container_bindings_test.py",
+          "python3 -m pytest -q tests/scaffold_bootstrap_test.py -k protected_seed"
+        ],
+        "evidence": "Negative cases and existing seed scope tests pass."
+      },
+      {
+        "criterion": "AC-03",
+        "commands": [
+          "bash tests/governance-validator.test.sh",
+          "python3 packages/wellman/sync_bundled.py --check",
+          "./project/governance-check.sh"
+        ],
+        "evidence": "Validator suite, bundle parity and governance gate pass."
+      }
+    ]
+  }
+}
