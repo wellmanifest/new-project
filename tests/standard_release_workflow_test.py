@@ -102,6 +102,29 @@ class StandardReleaseVerifyStepTest(unittest.TestCase):
         self.assertIn("annotated", result.stdout)
         self.assertEqual(values, {})
 
+    def add_origin_with_tag(self, annotated: bool) -> None:
+        origin = Path(self.tmp.name) / "origin.git"
+        git(Path(self.tmp.name), "clone", "-q", "--bare", str(self.repo), str(origin))
+        args = ["-a", "v1.2.3", "-m", "Release 1.2.3"] if annotated else ["v1.2.3"]
+        git(origin, "tag", *args, self.head)
+        git(self.repo, "remote", "add", "origin", str(origin))
+
+    def test_checkout_flattened_annotated_tag_is_refetched_from_origin(self) -> None:
+        # actions/checkout#290: on a tag push the local ref is lightweight.
+        self.add_origin_with_tag(annotated=True)
+        git(self.repo, "tag", "v1.2.3")
+        result, values = self.run_verify("v1.2.3")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(values, {"sha": self.head, "version": "1.2.3", "tag": "v1.2.3"})
+
+    def test_lightweight_tag_on_origin_is_still_refused(self) -> None:
+        self.add_origin_with_tag(annotated=False)
+        git(self.repo, "tag", "v1.2.3")
+        result, values = self.run_verify("v1.2.3")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("annotated", result.stdout)
+        self.assertEqual(values, {})
+
     def test_version_mismatch_is_refused(self) -> None:
         git(self.repo, "tag", "-a", "v1.2.4", "-m", "wrong")
         result, _ = self.run_verify("v1.2.4")
