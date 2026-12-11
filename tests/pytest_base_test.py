@@ -154,6 +154,7 @@ class PytestPushRunBaseTests(unittest.TestCase):
         return clone
 
     def test_local_shallow_checkout_does_not_fetch(self):
+        os.environ.pop('CI', None)
         clone = self.shallow_push_clone()
         with self.assertRaisesRegex(BRIDGE.GovernanceGateError, 'GOV-PACKAGING-003'):
             BRIDGE._resolve_base(clone)
