@@ -233,6 +233,7 @@ jobs:
               tests/input_validation_test.py \
               tests/lifecycle-adoption.test.py \
               tests/managed_digest_eol_test.py \
+              tests/workstream_unowned_paths_test.py \
               tests/policy_dsl_adoption_test.py \
               tests/pytest_base_test.py \
               tests/scaffold_bootstrap_test.py \

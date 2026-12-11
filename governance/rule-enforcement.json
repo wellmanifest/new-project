@@ -621,7 +621,8 @@
     },
     "C-TICKET-011": {
       "codes": [
-        "GOV-WORKSTREAM-003"
+        "GOV-WORKSTREAM-003",
+        "GOV-WORKSTREAM-005"
       ],
       "enforcement": "deterministic"
     },
