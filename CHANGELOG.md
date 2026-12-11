@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## [0.20.174] - 2026-12-11
+
+- Managed digests hash the committed LF bytes when Git reports an LF index blob, a CRLF working-tree file and no diff for the path, so Windows checkouts with `text=auto` no longer fail `GOV-SYNC-001` on extension-less managed files; any other byte difference still fails. The seeded `.gitattributes` keeps managed hooks and shell scripts LF. [ticket-509]
+- The pytest governance plugin resolves a base on push-triggered CI runs: in CI only, it fetches the origin target branches (`GITHUB_BASE_REF`, the event's default branch, `main`), unshallowing when needed, instead of failing `GOV-PACKAGING-003`. [ticket-509]
+- New warning `GOV-WORKSTREAM-005` lists repository paths that no workstream owns, because no ticket can change them under `GOV-WORKSTREAM-003`; adopters should map them during adoption. [ticket-510]
+
 ## [0.20.173] - 2026-12-10
 
 - `standard-release.yml` re-fetches the pushed tag from origin before verifying it is annotated, because `actions/checkout` flattens annotated tags into lightweight refs on tag-push runs; a lightweight tag on origin is still refused. [ticket-505]
