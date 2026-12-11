@@ -1,0 +1,91 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-509",
+  "summary": "Adopter CI portability: EOL-tolerant managed digests and push-run base",
+  "workstream": "governance",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P2",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-509/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "scripts/governance_check.py",
+    "packages/wellman/src/wellman/_bundled/governance_check.py",
+    "template/files/wellmanifest_governance.py",
+    "template/files/.gitattributes",
+    ".github/workflows/ci.yml",
+    "tests/pytest_base_test.py",
+    "tests/managed_digest_eol_test.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "fc34cad792615dcd51cec54b410b653729afcf61",
+    "targetBranch": "main",
+    "outcome": "Adopter CI portability: managed digests accept Git's own CRLF checkout conversion; the pytest gate resolves a base in shallow push-run checkouts",
+    "nonGoals": [
+      "Relaxing digests for any byte change other than a Git-reported LF-index/CRLF-worktree conversion.",
+      "Network access from the pytest gate outside CI or from a remote other than origin."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 30,
+    "budgets": {
+      "maxImplementationFiles": 7,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 3,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Bounded delivery scaffold for ticket-509 (governance); refine before implementation if scope expands.",
+      "components": [
+        {
+          "name": "governance",
+          "paths": [
+            "scripts/governance_check.py",
+            "packages/wellman/src/wellman/_bundled/governance_check.py",
+            "template/files/wellmanifest_governance.py",
+            "template/files/.gitattributes",
+            ".github/workflows/ci.yml",
+            "tests/pytest_base_test.py",
+            "tests/managed_digest_eol_test.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [
+        "governance_check: managed digests hash LF bytes when Git reports an LF index blob, a CRLF worktree file and no diff for the path",
+        "wellmanifest_governance pytest plugin: in CI only, fetch origin target branches (unshallowing) when no merge base is resolvable",
+        "template .gitattributes seed: managed hooks and shell scripts keep LF line endings"
+      ],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Restore accepted base fc34cad792615dcd51cec54b410b653729afcf61; revert pull request if verification fails."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python3 tests/managed_digest_eol_test.py",
+          "python3 tests/pytest_base_test.py",
+          "python3 packages/wellman/sync_bundled.py --check",
+          "./project/governance-check.sh"
+        ],
+        "evidence": "EOL digest and push-run base regressions, bundle parity and the governance gate pass."
+      }
+    ]
+  }
+}

@@ -108,5 +108,65 @@ class PytestBaseTests(unittest.TestCase):
         BRIDGE.pytest_sessionstart(session)
 
 
+class PytestPushRunBaseTests(unittest.TestCase):
+    """Push-triggered CI checkouts carry one shallow ref and no PR base."""
+
+    setUp = PytestBaseTests.setUp
+    git = PytestBaseTests.git
+
+    def shallow_push_clone(self):
+        self.git('-C', str(self.root), 'checkout', '--quiet', '-b', 'ticket/001-fixture')
+        (self.root / 'feature.py').write_text('feature = 1\n')
+        self.git('-C', str(self.root), 'add', 'feature.py')
+        self.git('-C', str(self.root), 'commit', '--quiet', '-m', 'fixture feature')
+        self.git('-C', str(self.root), 'checkout', '--quiet', 'main')
+        clone = self.root.parent / 'push-checkout'
+        self.git('clone', '--quiet', '--depth', '1', '--branch', 'ticket/001-fixture',
+                 f'file://{self.root}', str(clone))
+        return clone
+
+    def test_ci_push_checkout_fetches_target_branch_history(self):
+        clone = self.shallow_push_clone()
+        os.environ['CI'] = 'true'
+        resolved = BRIDGE._resolve_base(clone)
+        self.assertEqual(resolved, self.head)
+        self.assertEqual(BRIDGE._changed_paths(clone, resolved), ['feature.py'])
+
+    def test_ci_push_event_default_branch_is_a_target(self):
+        self.git('-C', str(self.root), 'branch', '-m', 'main', 'trunk')
+        clone = self.shallow_push_clone_from('trunk')
+        event = self.root.parent / 'push-event.json'
+        event.write_text(json.dumps({'repository': {'default_branch': 'trunk'}}))
+        os.environ['GITHUB_EVENT_PATH'] = str(event)
+        os.environ['CI'] = 'true'
+        resolved = BRIDGE._resolve_base(clone)
+        self.assertEqual(resolved, self.head)
+
+    def shallow_push_clone_from(self, target):
+        self.git('-C', str(self.root), 'checkout', '--quiet', '-b', 'ticket/002-fixture')
+        (self.root / 'other.py').write_text('other = 1\n')
+        self.git('-C', str(self.root), 'add', 'other.py')
+        self.git('-C', str(self.root), 'commit', '--quiet', '-m', 'fixture other')
+        self.git('-C', str(self.root), 'checkout', '--quiet', target)
+        clone = self.root.parent / 'push-checkout-default'
+        self.git('clone', '--quiet', '--depth', '1', '--branch', 'ticket/002-fixture',
+                 f'file://{self.root}', str(clone))
+        return clone
+
+    def test_local_shallow_checkout_does_not_fetch(self):
+        os.environ.pop('CI', None)
+        clone = self.shallow_push_clone()
+        with self.assertRaisesRegex(BRIDGE.GovernanceGateError, 'GOV-PACKAGING-003'):
+            BRIDGE._resolve_base(clone)
+        missing = subprocess.run(
+            ['git', '-C', str(clone), 'rev-parse', '--verify', '--quiet', 'refs/remotes/origin/main'],
+            capture_output=True, text=True, check=False)
+        self.assertNotEqual(missing.returncode, 0)
+
+    def test_unsafe_target_branch_names_are_ignored(self):
+        os.environ['GITHUB_BASE_REF'] = '--upload-pack=evil'
+        self.assertEqual(BRIDGE._target_branches(), ['main'])
+
+
 if __name__ == '__main__':
     unittest.main()
