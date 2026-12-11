@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## [0.20.175] - 2026-12-11
+
+- A backward-compatible `new-project.bootstrap-reusable-plan/v2` lists every reusable caller; each caller must be committed at the bound HEAD, pinned to an exact callee SHA and paired with its reviewed source bytes, and a plan that leaves any caller uncovered still fails closed. [ticket-514]
+- Governance accepts a verified fast-forwarded merge-commit ticket branch during terminal owner release handling. [ticket-515]
+
 ## [0.20.174] - 2026-12-11
 
 - Managed digests hash the committed LF bytes when Git reports an LF index blob, a CRLF working-tree file and no diff for the path, so Windows checkouts with `text=auto` no longer fail `GOV-SYNC-001` on extension-less managed files; any other byte difference still fails. The seeded `.gitattributes` keeps managed hooks and shell scripts LF. [ticket-509]
