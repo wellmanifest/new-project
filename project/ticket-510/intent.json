@@ -1,0 +1,88 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-510",
+  "summary": "Warn about repository paths no workstream owns",
+  "workstream": "governance",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P2",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-510/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "scripts/governance_check.py",
+    "packages/wellman/src/wellman/_bundled/governance_check.py",
+    "governance/diagnostics.json",
+    "governance/rule-enforcement.json",
+    "tests/workstream_unowned_paths_test.py",
+    ".github/workflows/ci.yml"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "f3cae9a4d342a60393618bab043ee8921a37f2de",
+    "targetBranch": "main",
+    "outcome": "The gate warns (GOV-WORKSTREAM-005) about repository paths no workstream owns, so adopters see ownership gaps before a ticket is blocked by GOV-WORKSTREAM-003",
+    "nonGoals": [
+      "Failing the gate on unowned paths.",
+      "Changing default workstream maps or GOV-WORKSTREAM-003 semantics."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 30,
+    "budgets": {
+      "maxImplementationFiles": 6,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 2,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Bounded delivery scaffold for ticket-510 (governance); refine before implementation if scope expands.",
+      "components": [
+        {
+          "name": "governance",
+          "paths": [
+            "scripts/governance_check.py",
+            "packages/wellman/src/wellman/_bundled/governance_check.py",
+            "governance/diagnostics.json",
+            "governance/rule-enforcement.json",
+            "tests/workstream_unowned_paths_test.py",
+            ".github/workflows/ci.yml"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [
+        "governance_check: new warning GOV-WORKSTREAM-005 for repository paths outside every workstream ownedPaths and governancePaths",
+        "ci.yml: runs tests/workstream_unowned_paths_test.py"
+      ],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Restore accepted base f3cae9a4d342a60393618bab043ee8921a37f2de; revert pull request if verification fails."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python3 tests/workstream_unowned_paths_test.py",
+          "bash tests/rule-enforcement.test.sh",
+          "bash tests/governance-validator.test.sh",
+          "./project/governance-check.sh"
+        ],
+        "evidence": "Unowned-path regressions, rule traceability, diagnostics catalog and the gate pass."
+      }
+    ]
+  }
+}
