@@ -1,0 +1,81 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-514",
+  "summary": "bootstrap: support a complete multi-caller reusable plan",
+  "workstream": "governance",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P2",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-514/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "scripts/create_adoption_lock.py",
+    "tests/bootstrap_reusable_plan_test.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "89569daf34fdbc75be01804d5a48cb0fc87a70a6",
+    "targetBranch": "main",
+    "outcome": "bootstrap: support a complete multi-caller reusable plan",
+    "nonGoals": [
+      "Out-of-scope changes outside the declared ticket paths."
+    ],
+    "complexity": "XS",
+    "estimatedMinutes": 10,
+    "budgets": {
+      "maxImplementationFiles": 30,
+      "maxAffectedComponents": 3,
+      "maxPublicInterfaceChanges": 3,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Bounded delivery scaffold for ticket-514 (governance); refine before implementation if scope expands.",
+      "components": [
+        {
+          "name": "governance",
+          "paths": [
+            "scripts/create_adoption_lock.py",
+            "tests/bootstrap_reusable_plan_test.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Restore accepted base 7982cdc48a590dc16c9b72b13cb5fd1cb2dd4638; revert pull request if verification fails."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python3 -m pytest tests/bootstrap_reusable_plan_test.py -q"
+        ],
+        "evidence": "v1 single-caller and v2 complete-plan cases pass; incomplete v2 refuses."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "python3 -m pytest tests/adoption_legacy_scaffold_test.py -q",
+          "./project/governance-check.sh"
+        ],
+        "evidence": "Prior predicate regressions pass and the governance gate is green."
+      }
+    ]
+  }
+}

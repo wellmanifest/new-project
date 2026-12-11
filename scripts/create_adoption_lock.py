@@ -1854,13 +1854,25 @@ def bootstrap_ownership_paths(
     return workstream, paths
 
 
-def bootstrap_reusable_declaration(
-    target_root: Path, payloads: dict[str, bytes], plan_path: Path,
-    implementation_paths: list[str] | None = None,
-) -> dict[str, object]:
-    """Project future check names without writing or verifying target CI."""
-    fields = {"schema", "baseSha", "callerFile", "callerSha256", "originalUses",
-              "uses", "sourceFile", "sourceSha256", "sourceBase64"}
+REUSABLE_PLAN_V1_FIELDS = {
+    "schema", "baseSha", "callerFile", "callerSha256", "originalUses",
+    "uses", "sourceFile", "sourceSha256", "sourceBase64",
+}
+REUSABLE_CALLER_FIELDS = REUSABLE_PLAN_V1_FIELDS - {"schema", "baseSha"}
+REUSABLE_USES = re.compile(
+    r"([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/\.github/workflows/[A-Za-z0-9_.-]+\.ya?ml)@([0-9a-f]{40})"
+)
+
+
+def _load_bootstrap_reusable_callers(
+    plan_path: Path, target_root: Path,
+) -> tuple[str, list[dict[str, str]]]:
+    """Load a bounded single- or multi-caller bootstrap plan and normalize callers."""
+    if (plan_path.is_symlink() or not plan_path.is_file()
+            or plan_path.stat().st_size > 2 * 1024 * 1024
+            or target_root.resolve() in plan_path.resolve().parents):
+        raise SystemExit("bootstrap reusable plan must be a bounded external regular file")
+
     def unique(pairs):
         result = {}
         for key, value in pairs:
@@ -1869,63 +1881,109 @@ def bootstrap_reusable_declaration(
             result[key] = value
         return result
 
-    if (plan_path.is_symlink() or not plan_path.is_file()
-            or plan_path.stat().st_size > 2 * 1024 * 1024
-            or target_root.resolve() in plan_path.resolve().parents):
-        raise SystemExit("bootstrap reusable plan must be a bounded external regular file")
     try:
         plan = json.loads(plan_path.read_bytes(), object_pairs_hook=unique)
     except (ValueError, UnicodeDecodeError) as error:
         raise SystemExit("invalid bootstrap reusable plan JSON") from error
-    if (not isinstance(plan, dict) or set(plan) != fields
-            or any(not isinstance(value, str) for value in plan.values())
-            or plan["schema"] != "new-project.bootstrap-reusable-plan/v1"):
+    if not isinstance(plan, dict) or not isinstance(plan.get("schema"), str):
         raise SystemExit("unsupported bootstrap reusable plan shape")
-    if (re.fullmatch(r"[0-9a-f]{40}", plan["baseSha"]) is None
-            or any(re.fullmatch(r"[0-9a-f]{64}", plan[key]) is None
-                   for key in ("callerSha256", "sourceSha256"))
-            or re.fullmatch(r"\.github/workflows/[A-Za-z0-9_.-]+\.ya?ml", plan["callerFile"]) is None
-            or re.fullmatch(r"\.github/reusable-workflows/[A-Za-z0-9_.-]+\.ya?ml", plan["sourceFile"]) is None):
+    if plan["schema"] == "new-project.bootstrap-reusable-plan/v1":
+        if set(plan) != REUSABLE_PLAN_V1_FIELDS:
+            raise SystemExit("unsupported bootstrap reusable plan shape")
+        callers = [{key: plan[key] for key in REUSABLE_CALLER_FIELDS if key in plan}]
+    elif plan["schema"] == "new-project.bootstrap-reusable-plan/v2":
+        if set(plan) != {"schema", "baseSha", "callers"}:
+            raise SystemExit("unsupported bootstrap reusable plan shape")
+        raw = plan.get("callers")
+        if (not isinstance(raw, list) or not 1 <= len(raw) <= 8
+                or any(not isinstance(entry, dict) or set(entry) != REUSABLE_CALLER_FIELDS
+                       for entry in raw)):
+            raise SystemExit("unsupported bootstrap reusable plan shape")
+        callers = raw
+    else:
+        raise SystemExit("unsupported bootstrap reusable plan shape")
+    base_sha = plan.get("baseSha")
+    if not isinstance(base_sha, str) or re.fullmatch(r"[0-9a-f]{40}", base_sha) is None:
         raise SystemExit("unsafe bootstrap reusable plan identity or path")
-    uses = re.fullmatch(r"([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/\.github/workflows/[A-Za-z0-9_.-]+\.ya?ml)@([0-9a-f]{40})", plan["uses"])
-    if uses is None or re.fullmatch(re.escape(uses[1]) + r"@[A-Za-z0-9_./-]+", plan["originalUses"]) is None:
-        raise SystemExit("bootstrap callee must pin the same original workflow to a full SHA")
-    if plan["callerFile"] in payloads:
-        raise SystemExit("bootstrap plan cannot modify a managed workflow")
-    for relative in (plan["callerFile"], plan["sourceFile"], ".github/reusable-workflows.lock.json"):
-        candidate = target_root
-        for part in Path(relative).parts:
-            candidate /= part
-            if candidate.is_symlink():
-                raise SystemExit("symlinked bootstrap workflow path")
-    if any((target_root / relative).exists() for relative in
-           (plan["sourceFile"], ".github/reusable-workflows.lock.json")):
-        raise SystemExit("existing reusable source contracts require ordinary adoption")
-    head = subprocess.check_output(["git", "-C", str(target_root), "rev-parse", "HEAD"], text=True).strip()
-    if head != plan["baseSha"]:
+    head = subprocess.check_output(
+        ["git", "-C", str(target_root), "rev-parse", "HEAD"], text=True).strip()
+    if head != base_sha:
         raise SystemExit("bootstrap plan is not bound to the current committed HEAD")
-    caller = target_root / plan["callerFile"]
-    if not caller.is_file() or caller.stat().st_size > 1024 * 1024:
-        raise SystemExit("missing or oversized bootstrap caller")
-    committed = subprocess.run(["git", "-C", str(target_root), "show",
-                                f'{head}:{plan["callerFile"]}'], capture_output=True)
-    current = caller.read_bytes()
-    if (committed.returncode or current != committed.stdout
-            or hashlib.sha256(current).hexdigest() != plan["callerSha256"]):
-        raise SystemExit("bootstrap caller must match the exact committed source bytes")
-    try:
-        source = base64.b64decode(plan["sourceBase64"], validate=True)
-        source.decode("utf-8")
-        text = current.decode("utf-8")
-    except (ValueError, binascii.Error, UnicodeDecodeError) as error:
-        raise SystemExit("invalid bootstrap workflow encoding") from error
-    if len(source) > 1024 * 1024 or hashlib.sha256(source).hexdigest() != plan["sourceSha256"]:
-        raise SystemExit("bootstrap callee source hash mismatch")
-    line = re.compile(r"^    uses: " + re.escape(plan["originalUses"]) + r"[ \t]*$", re.M)
-    if len(line.findall(text)) != 1:
-        raise SystemExit("bootstrap plan requires one literal unquoted caller uses line")
-    planned = line.sub("    uses: " + plan["uses"], text).encode("utf-8")
-    spec = importlib.util.spec_from_file_location("bootstrap_checks", Path(__file__).with_name("generate_required_checks.py"))
+    seen_callers: set[str] = set()
+    seen_sources: set[str] = set()
+    for entry in callers:
+        if any(not isinstance(value, str) for value in entry.values()):
+            raise SystemExit("unsupported bootstrap reusable plan shape")
+        caller_file = entry["callerFile"]
+        source_file = entry["sourceFile"]
+        if (re.fullmatch(r"\.github/workflows/[A-Za-z0-9_.-]+\.ya?ml", caller_file) is None
+                or re.fullmatch(r"\.github/reusable-workflows/[A-Za-z0-9_.-]+\.ya?ml", source_file) is None
+                or caller_file in seen_callers or source_file in seen_sources):
+            raise SystemExit("unsafe bootstrap reusable plan identity or path")
+        seen_callers.add(caller_file)
+        seen_sources.add(source_file)
+        uses = REUSABLE_USES.fullmatch(entry["uses"])
+        if uses is None or re.fullmatch(
+                re.escape(uses.group(1)) + r"@[A-Za-z0-9_./-]+", entry["originalUses"]) is None:
+            raise SystemExit("bootstrap callee must pin the same original workflow to a full SHA")
+        if any(re.fullmatch(r"[0-9a-f]{64}", entry[key]) is None
+               for key in ("callerSha256", "sourceSha256")):
+            raise SystemExit("unsafe bootstrap reusable plan identity or path")
+        for relative in (caller_file, source_file, ".github/reusable-workflows.lock.json"):
+            candidate = target_root
+            for part in Path(relative).parts:
+                candidate /= part
+                if candidate.is_symlink():
+                    raise SystemExit("symlinked bootstrap workflow path")
+    return base_sha, callers
+
+
+def bootstrap_reusable_declaration(
+    target_root: Path, payloads: dict[str, bytes], plan_path: Path,
+    implementation_paths: list[str] | None = None,
+) -> dict[str, object]:
+    """Project future check names from one bounded, fully covered reusable plan.
+
+    A v1 plan covers one caller; a v2 plan lists every caller. In both cases
+    every caller must be committed at the bound HEAD, pinned to an exact
+    callee SHA and paired with its exact reviewed source bytes. A caller not
+    covered by the plan remains unresolved and the bootstrap still refuses.
+    """
+    base_sha, callers = _load_bootstrap_reusable_callers(plan_path, target_root)
+    if any(entry["callerFile"] in payloads for entry in callers):
+        raise SystemExit("bootstrap plan cannot modify a managed workflow")
+    if any((target_root / entry["sourceFile"]).exists() for entry in callers) or (
+            target_root / ".github/reusable-workflows.lock.json").exists():
+        raise SystemExit("existing reusable source contracts require ordinary adoption")
+    workflows_dir = target_root / ".github/workflows"
+    planned: list[tuple[dict[str, str], bytes]] = []
+    sources: list[tuple[dict[str, str], bytes]] = []
+    for entry in callers:
+        caller = target_root / entry["callerFile"]
+        if not caller.is_file() or caller.stat().st_size > 1024 * 1024:
+            raise SystemExit("missing or oversized bootstrap caller")
+        committed = subprocess.run(
+            ["git", "-C", str(target_root), "show", f"{base_sha}:{entry['callerFile']}"],
+            capture_output=True)
+        current = caller.read_bytes()
+        if (committed.returncode or current != committed.stdout
+                or hashlib.sha256(current).hexdigest() != entry["callerSha256"]):
+            raise SystemExit("bootstrap caller must match the exact committed source bytes")
+        try:
+            source = base64.b64decode(entry["sourceBase64"], validate=True)
+            source.decode("utf-8")
+            text = current.decode("utf-8")
+        except (ValueError, binascii.Error, UnicodeDecodeError) as error:
+            raise SystemExit("invalid bootstrap workflow encoding") from error
+        if len(source) > 1024 * 1024 or hashlib.sha256(source).hexdigest() != entry["sourceSha256"]:
+            raise SystemExit("bootstrap callee source hash mismatch")
+        line = re.compile(r"^    uses: " + re.escape(entry["originalUses"]) + r"[ \t]*$", re.M)
+        if len(line.findall(text)) != 1:
+            raise SystemExit("bootstrap plan requires one literal unquoted caller uses line")
+        planned.append((entry, line.sub("    uses: " + entry["uses"], text).encode("utf-8")))
+        sources.append((entry, source))
+    spec = importlib.util.spec_from_file_location(
+        "bootstrap_checks", Path(__file__).with_name("generate_required_checks.py"))
     generator = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(generator)
     repository = generator.repository_name(target_root)
@@ -1935,20 +1993,23 @@ def bootstrap_reusable_declaration(
         mirror = Path(directory)
         workflows = mirror / ".github/workflows"
         workflows.mkdir(parents=True)
-        for path in sorted((target_root / ".github/workflows").glob("*.y*ml")):
+        for path in sorted(workflows_dir.glob("*.y*ml")):
             if path.is_symlink() or not path.is_file():
                 raise SystemExit("unsafe target workflow in bootstrap plan")
             (workflows / path.name).write_bytes(path.read_bytes())
         for relative, content in payloads.items():
             if relative.startswith(".github/workflows/"):
                 (mirror / relative).write_bytes(content)
-        (mirror / plan["callerFile"]).write_bytes(planned)
-        callee = mirror / plan["sourceFile"]
-        callee.parent.mkdir()
-        callee.write_bytes(source)
-        entry = {key: plan[key] for key in ("uses", "sourceFile", "sourceSha256")}
+        for entry, planned_bytes in planned:
+            (mirror / entry["callerFile"]).write_bytes(planned_bytes)
+        entries = []
+        for entry, source in sources:
+            callee = mirror / entry["sourceFile"]
+            callee.parent.mkdir(exist_ok=True)
+            callee.write_bytes(source)
+            entries.append({key: entry[key] for key in ("uses", "sourceFile", "sourceSha256")})
         (mirror / ".github/reusable-workflows.lock.json").write_bytes(json_bytes({
-            "schema": "new-project.reusable-workflows/v1", "workflows": [entry]}))
+            "schema": "new-project.reusable-workflows/v1", "workflows": entries}))
         git_env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
         for args in (["init", "-q"], ["remote", "add", "origin", f"https://github.com/{repository}.git"]):
             _run_mirror_git(mirror, git_env, args)
@@ -1956,10 +2017,13 @@ def bootstrap_reusable_declaration(
         if (derived is None or derived["repository"] != repository
                 or derived.get("reusableWorkflowCallers")):
             raise SystemExit("bootstrap plan leaves unresolved workflow callers")
-    print(f'PLANNED {plan["callerFile"]} uses {plan["uses"]}; target CI unchanged and unverified')
+    for entry, _ in planned:
+        print(f'PLANNED {entry["callerFile"]} uses {entry["uses"]}; target CI unchanged and unverified')
     if implementation_paths is not None:
-        implementation_paths.extend([plan["callerFile"], plan["sourceFile"],
-                                     ".github/reusable-workflows.lock.json"])
+        implementation_paths.extend(
+            [entry["callerFile"] for entry, _ in planned]
+            + [entry["sourceFile"] for entry, _ in sources]
+            + [".github/reusable-workflows.lock.json"])
     return derived
 
 

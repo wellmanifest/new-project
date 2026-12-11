@@ -164,6 +164,42 @@ class BootstrapReusablePlanTest(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.resolve()
 
+    def test_complete_multi_caller_plan_projects_all_checks(self):
+        callee2 = b'on:\n  workflow_call:\njobs:\n  audit:\n    name: Audit\n    runs-on: ubuntu-latest\n    steps:\n      - run: true\n'
+        original2 = 'owner/ci/.github/workflows/audit.yml@main'
+        uses2 = original2.replace('@main', '@' + 'b' * 40)
+        caller2 = self.target / '.github/workflows/ci2.yml'
+        original_bytes2 = f'on: [pull_request]\njobs:\n  ci2:\n    name: CI2\n    uses: {original2}\n'.encode()
+        caller2.write_bytes(original_bytes2)
+        self.command(self.target, 'git', 'add', '.')
+        self.command(self.target, 'git', 'commit', '-q', '-m', 'Fixture second caller')
+        head = self.command(self.target, 'git', 'rev-parse', 'HEAD').stdout.strip()
+        first = {key: self.document[key] for key in self.adopter.REUSABLE_CALLER_FIELDS}
+        second = {
+            'callerFile': '.github/workflows/ci2.yml',
+            'callerSha256': hashlib.sha256(original_bytes2).hexdigest(),
+            'originalUses': original2, 'uses': uses2,
+            'sourceFile': '.github/reusable-workflows/audit.yml',
+            'sourceSha256': hashlib.sha256(callee2).hexdigest(),
+            'sourceBase64': base64.b64encode(callee2).decode(),
+        }
+        self.plan.write_text(json.dumps({
+            'schema': 'new-project.bootstrap-reusable-plan/v2',
+            'baseSha': head, 'callers': [first, second]}))
+        declaration = self.adopter.bootstrap_reusable_declaration(self.target, {}, self.plan)
+        names = [item['name'] for item in declaration['requiredChecks']]
+        self.assertIn('CI / Linux tests', names)
+        self.assertIn('CI2 / Audit', names)
+        self.assertEqual(self.caller.read_bytes(), self.original)
+        self.assertEqual(caller2.read_bytes(), original_bytes2)
+        self.assertFalse((self.target / '.github/reusable-workflows.lock.json').exists())
+        self.assertFalse((self.target / '.github/reusable-workflows/audit.yml').exists())
+        self.plan.write_text(json.dumps({
+            'schema': 'new-project.bootstrap-reusable-plan/v2',
+            'baseSha': head, 'callers': [first]}))
+        with self.assertRaises(SystemExit):
+            self.adopter.bootstrap_reusable_declaration(self.target, {}, self.plan)
+
     def installed_source(self):
         source = self.base / 'standard'
         self.command(self.base, 'git', 'clone', '-q', '--no-hardlinks', str(ROOT), str(source))
