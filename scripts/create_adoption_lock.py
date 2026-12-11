@@ -2048,6 +2048,12 @@ ALLOCATION_PLAN_SOURCE_HELPERS = (
     "subprojects/worktrees/conformance.py",
 )
 
+LEGACY_TICKET_CARRIER_KEYS = frozenset({
+    "activeStatuses", "closedStatuses", "directoryPattern", "implementationStates",
+    "intentFile", "nonActiveStatuses", "requiredAgentFiles", "requiredFiles", "root",
+})
+
+
 WELLMAN_SCAFFOLD_PROFILES = frozenset({
     "wellmanifest/new-project",
     "profile:baseline",
@@ -2085,14 +2091,32 @@ def validate_wellman_scaffold(target_root: Path, files: list[dict[str, object]])
     except (OSError, ValueError, UnicodeError) as error:
         raise SystemExit("migration requires the exact minimal Wellman baseline scaffold") from error
     standard = document.get("standard") if isinstance(document, dict) else None
+    legacy_keys = {"schema", "standard"}
+    if isinstance(document, dict) and set(document) == legacy_keys | {"ticket"}:
+        ticket = document.get("ticket")
+        if (
+            isinstance(ticket, dict)
+            and set(ticket) == LEGACY_TICKET_CARRIER_KEYS
+            and all(isinstance(ticket[key], str) for key in ("directoryPattern", "intentFile", "root"))
+            and all(
+                isinstance(ticket[key], list) and all(isinstance(item, str) for item in ticket[key])
+                for key in ("activeStatuses", "closedStatuses", "implementationStates",
+                            "nonActiveStatuses", "requiredAgentFiles", "requiredFiles")
+            )
+        ):
+            legacy_keys = legacy_keys | {"ticket"}
     if not (
-        isinstance(document, dict) and set(document) == {"schema", "standard"}
+        isinstance(document, dict) and set(document) == legacy_keys
         and document["schema"] == "wellmanifest.manifest/v1"
         and isinstance(standard, dict) and set(standard) == {"id", "version"}
         and standard["id"] in WELLMAN_SCAFFOLD_PROFILES
         and isinstance(standard["version"], str) and VERSION_PATTERN.fullmatch(standard["version"])
     ):
         raise SystemExit("migration requires the exact minimal Wellman baseline scaffold")
+    if isinstance(document, dict) and "ticket" in document:
+        committed = _git_show_blob(target_root, "HEAD", MANIFEST_TARGET)
+        if committed.returncode or committed.stdout != (target_root / MANIFEST_TARGET).read_bytes():
+            raise SystemExit("migration requires a committed legacy ticket carrier")
 
     lock_path = target_root / ".governance/manifest.lock.json"
     if not lock_path.exists():

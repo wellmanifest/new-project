@@ -102,6 +102,42 @@ class LegacyScaffoldMigrationTest(unittest.TestCase):
             self.assertEqual((self.target / relative).read_bytes(), before[relative])
         self.assertTrue((self.target / "project/new-ticket.sh").is_file())
 
+    def test_committed_legacy_ticket_carrier_migrates(self):
+        carrier = {
+            "activeStatuses": ["IN_PROGRESS", "open"],
+            "closedStatuses": ["DONE", "done"],
+            "directoryPattern": "^ticket-[0-9]{3,}$",
+            "implementationStates": ["EDIT", "VALIDATION", "PUBLICATION"],
+            "intentFile": "intent.json",
+            "nonActiveStatuses": ["BACKLOG", "PLAN", "BLOCKED", "blocked"],
+            "requiredAgentFiles": [],
+            "requiredFiles": ["README.md", "intent.json"],
+            "root": "project",
+        }
+        self.manifest.write_text(json.dumps({**LEGACY, "ticket": carrier}, indent=4) + "\n")
+        self.commit_target()
+        review = self.run_adopter("--check", "--migrate-wellman-scaffold")
+        self.assertEqual(review.returncode, 1, review.stderr)
+        self.assertIn("UPDATE .governance/manifest.json", review.stdout)
+        result = self.run_adopter("--upgrade", "--migrate-wellman-scaffold")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        migrated = json.loads(self.manifest.read_text())
+        self.assertEqual(migrated["ticket"]["activeStatuses"], ["IN_PROGRESS"])
+        self.assertEqual(migrated["ticket"]["closedStatuses"], ["DONE", "CANCELLED"])
+
+    def test_uncommitted_ticket_carrier_refuses_without_writes(self):
+        carrier = {
+            "activeStatuses": ["IN_PROGRESS"], "closedStatuses": ["DONE"],
+            "directoryPattern": "^ticket-[0-9]{3,}$", "implementationStates": ["EDIT"],
+            "intentFile": "intent.json", "nonActiveStatuses": ["BLOCKED"],
+            "requiredAgentFiles": [], "requiredFiles": ["README.md"], "root": "project",
+        }
+        self.manifest.write_text(json.dumps({**LEGACY, "ticket": carrier}, indent=4) + "\n")
+        before = self.contents()
+        result = self.run_adopter("--upgrade", "--migrate-wellman-scaffold")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(before, self.contents())
+
     def test_legacy_registration_tampering_and_extensions_refuse_without_writes(self):
         lock, original = self.committed_legacy_lock()
         for change in ["dirty-file", "dirty-lock", "recomputed-digest", "extra-managed",
