@@ -1,0 +1,80 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-515",
+  "summary": "Terminal owner release accepts a fast-forwarded merge-commit ticket branch",
+  "workstream": "governance",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P2",
+    "origin": "regression"
+  },
+  "allowedPaths": [
+    "project/ticket-515/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "scripts/terminal_lease_release.py",
+    "tests/terminal_lease_release_test.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "89569daf34fdbc75be01804d5a48cb0fc87a70a6",
+    "targetBranch": "main",
+    "outcome": "Terminal owner release accepts a verified ticket branch fast-forwarded to the recorded merge commit without weakening owner, CAS or clean-worktree checks.",
+    "nonGoals": [
+      "Out-of-scope changes outside the declared ticket paths."
+    ],
+    "complexity": "XS",
+    "estimatedMinutes": 10,
+    "budgets": {
+      "maxImplementationFiles": 2,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Accept exactly the verified receipt headSha or terminalSha for a claimed/editing/validating lease, and require the existing checkout to be clean at the accepted branch head.",
+      "components": [
+        {
+          "name": "governance",
+          "paths": [
+            "scripts/terminal_lease_release.py",
+            "tests/terminal_lease_release_test.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Restore accepted base 89569daf34fdbc75be01804d5a48cb0fc87a70a6; revert pull request if verification fails."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python -m pytest -q tests/terminal_lease_release_test.py"
+        ],
+        "evidence": "Focused terminal release tests pass, including the merge-commit fast-forward case."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "./project/governance-check.sh"
+        ],
+        "evidence": "Managed governance gate passes."
+      }
+    ]
+  }
+}
