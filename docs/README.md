@@ -1,5 +1,7 @@
 # Documentation
 
+- [Why ecosystem pull requests stall in autonomous delivery](analysis/pr-autonomy-delivery-gaps.md) — gate/CI/Validator delivery gaps found on #720 and wellm #10, fixes shipped and remaining owner decisions.
+
 - [Explicit local lease continuation](../error/GOV-IDLE-TAKEOVER.md) — recover expired missing reservations through a fenced controller and checkpoint a live owner without extending expiry.
 
 - [Explicit repository continuity namespaces](information/continuity-namespaces.md) — preserve complete historical journals across origin changes without aliasing identities or granting authority.
