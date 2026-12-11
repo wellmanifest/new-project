@@ -2147,6 +2147,38 @@ def repository_files(root: Path, changed: list[str]) -> list[str]:
     return sorted({*files, *changed} - {""})
 
 
+def check_unowned_repository_paths(
+    files: list[str],
+    workstreams: dict[str, Any],
+    governance_patterns: list[str],
+    report: Report,
+) -> None:
+    """Warn about repository paths no workstream owns.
+
+    In workstream mode every implementation change must be owned by the
+    ticket's workstream (GOV-WORKSTREAM-003), so a tracked path outside all
+    ownedPaths can never be changed by any ticket. Adopters inherit a default
+    map that does not know their layout; surface the gap before a ticket
+    discovers it as a hard stop.
+    """
+    owned = [
+        pattern
+        for workstream in workstreams.values() if isinstance(workstream, dict)
+        for pattern in workstream.get("ownedPaths", []) if isinstance(pattern, str)
+    ]
+    unowned = [
+        path for path in files
+        if not matches(path, governance_patterns) and not matches(path, owned)
+    ]
+    if unowned:
+        report.add(
+            "GOV-WORKSTREAM-005",
+            f"{len(unowned)} repository path(s) have no owning workstream; no ticket can change them.",
+            "Add the paths to a workstream's ownedPaths in the governance manifest through a governance ticket.",
+            unowned[:20], {"unownedCount": len(unowned)}, severity="warning",
+        )
+
+
 def valid_active_tickets(
     root: Path,
     config: dict[str, Any],
@@ -2775,6 +2807,7 @@ def check_coordination(
         root, manifest, config, workstreams, governance_patterns, files,
         valid_active, verified_adoption_paths, report,
     )
+    check_unowned_repository_paths(files, workstreams, governance_patterns, report)
     if coordination["rejectActiveScopeOverlap"]:
         check_scope_overlaps(valid_active, files, governance_patterns, report)
 
