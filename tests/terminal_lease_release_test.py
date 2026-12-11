@@ -256,6 +256,23 @@ class TerminalOwnerRelease(unittest.TestCase):
             self.assertNotIn('reason=', stderr.getvalue())
             self.assertEqual(self.lease.read_bytes(), before)
 
+    def test_fast_forwarded_branch_to_recorded_merge_commit_releases(self):
+        self.git('merge', '--ff-only', 'main', root=self.tree)
+        self.assertEqual(self.git('rev-parse', 'HEAD', root=self.tree), self.receipt['terminalSha'])
+        self.assertNotEqual(self.receipt['headSha'], self.receipt['terminalSha'])
+        result = self.invoke()
+        current = json.loads(self.lease.read_bytes())
+        self.assertEqual(result['status'], 'released')
+        self.assertEqual((current['phase'], current['leaseRevision'], current['fencingToken']), ('released', 3, 3))
+        self.assertEqual(canonical.validate_lease(current), [])
+        self.assertTrue(self.tree.exists())
+
+    def test_fast_forwarded_branch_with_dirty_worktree_refuses(self):
+        self.git('merge', '--ff-only', 'main', root=self.tree)
+        self.assertEqual(self.git('rev-parse', 'HEAD', root=self.tree), self.receipt['terminalSha'])
+        (self.tree / 'retained.txt').write_text('unpublished')
+        self.refused()
+
     def test_dirty_or_advanced_worktree_refuses_but_dirty_primary_is_preserved(self):
         (self.tree / 'retained.txt').write_text('unpublished')
         self.refused()
