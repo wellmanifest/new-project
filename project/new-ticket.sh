@@ -963,7 +963,19 @@ if [[ -n "$PRIMARY_CHECKOUT" && "$SEED_MODE" != true ]]; then
     echo "GOV-TICKET-ALLOCATION-003: primary must be on $TARGET_BRANCH or a named alias exactly matching local and origin target commits." >&2
     exit 5
   fi
-  base_sha="$(cut -f2 <<< "$primary_base_observation")"
+  local_base="$(cut -f2 <<< "$primary_base_observation")"
+  refreshed_remote="$(cut -f4 <<< "$primary_base_observation")"
+  base_sha="$local_base"
+  if [[ "$REFRESH_REMOTE" == true && -n "$refreshed_remote" \
+        && "$refreshed_remote" != "$local_base" ]] \
+      && git -C "$PRIMARY_CHECKOUT" merge-base --is-ancestor \
+           "$local_base" "$refreshed_remote"; then
+    # Explicit refresh means a strictly newer fetched origin target is
+    # authoritative for a brand-new delivery. Local-only commits are preserved:
+    # an ahead or diverged local main keeps its commit as the base (GOV-TICKET-
+    # ALLOCATION-003 / #751).
+    base_sha="$refreshed_remote"
+  fi
   # Leases bind the canonical owner/repository identity; path planning binds a
   # separate local label that never becomes repositoryRef.
   origin_url="$(git -C "$PRIMARY_CHECKOUT" config --get remote.origin.url 2>/dev/null || true)"

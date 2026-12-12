@@ -53,6 +53,23 @@ def setUpModule():
     subprocess.run(["git", "-C", str(SOURCE), "update-ref", "refs/remotes/origin/main", base], check=True)
     subprocess.run(["git", "-C", str(SOURCE), "remote", "set-url", "origin", remote], check=True)
     subprocess.run(["git", "-C", str(SOURCE), "config", "core.hooksPath", ".githooks"], check=True)
+    # The cache regression owns an isolated checkout. Historical ticket records
+    # from the live repository would otherwise activate unrelated workstream
+    # overlap checks and make this fixture depend on fleet ticket state. Exclude
+    # them through sparse checkout, keeping only ticket records introduced by
+    # this delivery diff; that avoids a dirty deletion diff in the fixture.
+    changed = subprocess.check_output(
+        ["git", "-C", str(SOURCE), "diff", "--name-only", f"{base}..HEAD"], text=True,
+    ).splitlines()
+    introduced = {
+        parts[1] for path in changed
+        if len(parts := path.split("/")) >= 3 and parts[0] == "project"
+        and parts[1].startswith("ticket-")
+    }
+    sparse = ["git", "-C", str(SOURCE), "sparse-checkout", "set", "--no-cone", "/*",
+              "!/project/ticket-*"]
+    sparse.extend(f"/project/{ticket}/" for ticket in sorted(introduced))
+    subprocess.run(sparse, check=True)
 
 
 class PreflightCacheTests(unittest.TestCase):
