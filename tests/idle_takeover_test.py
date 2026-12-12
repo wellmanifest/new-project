@@ -414,10 +414,10 @@ class IdleTakeoverPolicyTest(unittest.TestCase):
     def coordination(self, name):
         return json.loads((ROOT / "governance" / name).read_text())["coordination"]
 
-    def test_shipped_manifests_enable_fifteen_minutes(self):
+    def test_shipped_manifests_enable_ten_minutes(self):
         for name in ("manifest.default.json", "manifest.hub.json"):
             coordination = self.coordination(name)
-            self.assertEqual(coordination["idleTakeover"], {"enabled": True, "idleMinutes": 15, "leaseMinutes": 120})
+            self.assertEqual(coordination["idleTakeover"], {"enabled": True, "idleMinutes": 10, "leaseMinutes": 120})
             self.assertTrue(governance.coordination_policy_valid(coordination), name)
         self.assertEqual(self.coordination("manifest.hub.json")["maxActiveTicketsPerWorkstream"], 2)
 
