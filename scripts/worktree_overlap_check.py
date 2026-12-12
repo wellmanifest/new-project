@@ -1237,7 +1237,7 @@ def main(argv: list[str] | None = None) -> int:
                 code="GOV-WORKTREE-OVERLAP-003",
                 severity="error",
                 message="The worktree overlap audit could not be completed safely.",
-                remediation="Repair repository metadata or narrow --workspace-root.",
+                remediation="Run `git worktree prune` in the primary checkout (a registration whose directory is gone is a prune candidate), or narrow --workspace-root.",
                 evidence={"reason": str(error)},
             )
         ]
