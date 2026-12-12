@@ -220,7 +220,7 @@
     },
     "idleTakeover": {
       "enabled": true,
-      "idleMinutes": 15,
+      "idleMinutes": 10,
       "leaseMinutes": 120
     }
   },
