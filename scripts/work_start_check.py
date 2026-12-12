@@ -146,6 +146,15 @@ def quarantined(path, primary):
     return resolved != quarantine_root and resolved.is_relative_to(quarantine_root)
 
 
+def preserved_evidence(path, primary):
+    """Quarantine and recovery checkouts are audit evidence, never active delivery claims."""
+    resolved = Path(path).resolve()
+    recovery_root = (Path(primary) / ".subactor" / "recovery").resolve()
+    return quarantined(path, primary) or (
+        resolved != recovery_root and resolved.is_relative_to(recovery_root)
+    )
+
+
 def _historical_inactive_logs(root, ticket_dir, key, status, dirty_paths, target_sha):
     """Recognize unchanged inactive legacy prose, never a writer or allocation.
 
@@ -1391,6 +1400,11 @@ def inspect(root, workstream, requested_paths=(), ticket=None, storage=None,
                 activity_authority = resolution.authority
                 if status is None:
                     raise ObservationError("Ticket status unknown")
+        if preserved_evidence(path, primary):
+            # A parked quarantine/recovery checkout remains visible evidence but
+            # never consumes a workstream slot or blocks a disjoint allocation.
+            active = False
+            activity_authority = "preserved-evidence"
         canonical = bool(ticket_id and path.resolve().parent == primary / ".worktrees"
                          and path.name.startswith(ticket_id + "--"))
         entries.append({"path": str(path.resolve()), "branch": branch or None,
@@ -1425,6 +1439,8 @@ def inspect(root, workstream, requested_paths=(), ticket=None, storage=None,
     unassigned = {}
     for entry in entries:
         path = Path(entry["path"])
+        if preserved_evidence(path, primary):
+            continue
         if mode == "sqlite":
             candidates = {key: row for key, row in records.items() if key not in assigned}
         else:
@@ -1469,6 +1485,8 @@ def inspect(root, workstream, requested_paths=(), ticket=None, storage=None,
         if entry["active"] and entry["workstream"] == workstream:
             active_tickets.add(entry["ticket"])
         if entry is selected or not entry["pending"]:
+            continue
+        if preserved_evidence(Path(entry["path"]), primary):
             continue
         contribution = changes(root, comparison_sha, entry["headSha"])
         pending_paths = [p for p in entry["dirtyPaths"]
