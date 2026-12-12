@@ -48,7 +48,7 @@
           "paths": [
             "governance/manifest.default.json",
             "scripts/worktree_overlap_check.py",
-            "tests/manifest_default_ownership_test.py"
+            "tests/scope_ownership_message_test.py"
           ]
         }
       ],
