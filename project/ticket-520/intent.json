@@ -14,8 +14,8 @@
     "project/TICKETS.md",
     "governance/manifest.default.json",
     "scripts/worktree_overlap_check.py",
-    "tests/manifest_default_ownership_test.py",
-    "project/ticket-*/**"
+    "project/ticket-*/**",
+    "tests/scope_ownership_message_test.py"
   ],
   "forbiddenPaths": [
     "project/ticket-*/user-*.md"
