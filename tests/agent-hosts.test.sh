@@ -524,6 +524,22 @@ grep -Fq 'GOV-AGENT-HOST-007' "$tmp/tracking-at-target.err" \
 git -C "$tmp/adopter" update-ref -d refs/remotes/origin/main
 git -C "$tmp/adopter" reset -q --hard HEAD
 
+# A deletion is a real tree change, so it counts as material delivery: a ticket
+# whose only change is removing a stray file can commit (ticket-753).
+printf '%s\n' 'stray operational log' > "$tmp/adopter/gate.log"
+git -C "$tmp/adopter" add gate.log
+git -C "$tmp/adopter" commit -qm "add stray log (ticket-001)" \
+  || fail "a material file must be committable on the ticket branch"
+printf '%s\n' 'status-only evidence' >> "$tmp/adopter/project/ticket-001/README.md"
+git -C "$tmp/adopter" rm -q gate.log
+git -C "$tmp/adopter" add project/ticket-001/README.md
+if ! git -C "$tmp/adopter" commit -qm "remove the stray log (ticket-001)" 2> "$tmp/deletion-only.err"; then
+  cat "$tmp/deletion-only.err" >&2
+  fail "a deletion-only change must count as material delivery, not GOV-AGENT-HOST-007"
+fi
+[[ -e "$tmp/adopter/gate.log" ]] && fail "the deletion must reach the committed tree"
+git -C "$tmp/adopter" reset -q --hard HEAD
+
 # Renames are material even when Git reports R rather than A/M. Exercise each
 # complete hook with actual staged renames, preserving the carrier/status gates.
 python3 - "$root" "$tmp" <<'PYRENAMES'
