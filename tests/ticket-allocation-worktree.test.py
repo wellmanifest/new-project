@@ -228,6 +228,45 @@ class TicketAllocationWorktreeTest(unittest.TestCase):
         self.assertEqual(self.git("-C", str(worktree), "rev-parse", "HEAD").stdout.strip(), head)
         self.assertEqual((worktree / "src/other.py").read_text(), "original\n")
 
+    def test_refresh_remote_allocates_from_refreshed_origin_main(self) -> None:
+        remote = Path(self.temp.name) / "origin.git"
+        self.git("init", "--bare", "--quiet", str(remote))
+        self.git("remote", "add", "origin", str(remote))
+        self.git("push", "--quiet", "origin", "main")
+        local = self.git("rev-parse", "HEAD").stdout.strip()
+        refreshed = self.git("commit-tree", "HEAD^{tree}", "-p", local,
+                             "-m", "origin main advanced").stdout.strip()
+        self.git("push", "--quiet", "origin", f"{refreshed}:main")
+        # Leave the local target and its tracking ref stale; --refresh-remote is
+        # the explicit request to observe the refreshed origin target.
+        self.git("update-ref", "refs/remotes/origin/main", local)
+        result = self.allocate("--refresh-remote")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        worktree = self.root / ".worktrees/ticket-001--canonical-ticket"
+        self.assertEqual(
+            self.git("-C", str(worktree), "rev-parse", "HEAD").stdout.strip(),
+            refreshed,
+        )
+        self.assertEqual(self.git("rev-parse", "refs/heads/main").stdout.strip(), local)
+
+    def test_refresh_remote_preserves_an_ahead_local_target(self) -> None:
+        remote = Path(self.temp.name) / "origin.git"
+        self.git("init", "--bare", "--quiet", str(remote))
+        self.git("remote", "add", "origin", str(remote))
+        self.git("push", "--quiet", "origin", "main")
+        local = self.git("rev-parse", "HEAD").stdout.strip()
+        ahead = self.git("commit-tree", "HEAD^{tree}", "-p", local,
+                         "-m", "local-only target commit").stdout.strip()
+        self.git("checkout", "--quiet", "--force", "-B", "main", ahead)
+        self.git("update-ref", "refs/remotes/origin/main", local)
+        result = self.allocate("--refresh-remote")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        worktree = self.root / ".worktrees/ticket-001--canonical-ticket"
+        self.assertEqual(
+            self.git("-C", str(worktree), "rev-parse", "HEAD").stdout.strip(),
+            ahead,
+        )
+
     def test_nonmatching_primary_alias_is_refused_before_reservation(self) -> None:
         head = self.git("rev-parse", "HEAD").stdout.strip()
         other = self.git("commit-tree", "HEAD^{tree}", "-p", head, "-m", "Other observed commit").stdout.strip()
