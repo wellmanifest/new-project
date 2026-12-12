@@ -2,6 +2,7 @@
 
 ## [0.20.175] - 2026-12-11
 
+- The pre-commit material-delivery gate counts a staged deletion (`--diff-filter=AMRD`), so a ticket whose only change removes a stray file commits instead of failing `GOV-AGENT-HOST-007`. [ticket-753]
 - A backward-compatible `new-project.bootstrap-reusable-plan/v2` lists every reusable caller; each caller must be committed at the bound HEAD, pinned to an exact callee SHA and paired with its reviewed source bytes, and a plan that leaves any caller uncovered still fails closed. [ticket-514]
 - Governance accepts a verified fast-forwarded merge-commit ticket branch during terminal owner release handling. [ticket-515]
 
