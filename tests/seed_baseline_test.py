@@ -12,6 +12,7 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
+TEMP_ROOT = ROOT / '.subactor' / 'recovery' / 'seed-baseline-tests'
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT / 'scripts'))
 import governance_check
@@ -27,7 +28,8 @@ class SeedTest(unittest.TestCase):
         return result
 
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
+        TEMP_ROOT.mkdir(parents=True, exist_ok=True)
+        self.temp = tempfile.TemporaryDirectory(dir=TEMP_ROOT)
         self.addCleanup(self.temp.cleanup)
         self.target = Path(self.temp.name) / 'product'
         self.target.mkdir()
