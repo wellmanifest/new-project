@@ -33,7 +33,7 @@ ręcznie dzisiaj w `semcod/planfile`.
    teraz właściwą naprawę (`git worktree prune`) zamiast „repair repository metadata".
    `wellmanifest/worktrees` już dokumentuje tę komendę, więc komunikat wreszcie
    zgadza się ze standardem.
-3. `tests/manifest_default_ownership_test.py` — cztery asercje: każdy standardowy
+3. `tests/scope_ownership_message_test.py` — trzy testy w istniejącym, już wpiętym w CI pliku: każdy standardowy
    artefakt ma dokładnie jednego właściciela, jest nim `governance`, sprinty
    pozostają poza governance, a remediacja prune nazywa komendę.
 
@@ -56,7 +56,7 @@ ręcznie dzisiaj w `semcod/planfile`.
   workstream 'governance': errors/** (owned by no workstream)`.
 - Skan floty (158 checkoutów) w
   [#757](https://github.com/wellmanifest/new-project/issues/757).
-- `tests/manifest_default_ownership_test.py`: 4 passed; manifest nadal parsuje się i
+- `tests/scope_ownership_message_test.py`: 11 passed (3 nowe); manifest nadal parsuje się i
   `errors/**` jest rozłączne z `error/**` (integration).
 
 
