@@ -176,6 +176,8 @@ if grep -Eiq '^-[[:space:]]+\*\*Status\*\*:[[:space:]]*IN_PROGRESS([[:space:]]|$
 
   # NUL-framed rename records carry both paths. Moving a material file into
   # tracking storage still changes the material source at its previous path.
+  # A deletion (D) is material too: removing a stray file must not need a
+  # companion edit just to pass this gate (ticket-753).
   material=false
   while IFS= read -r -d '' change; do
     IFS= read -r -d '' path || break
@@ -191,7 +193,7 @@ if grep -Eiq '^-[[:space:]]+\*\*Status\*\*:[[:space:]]*IN_PROGRESS([[:space:]]|$
       esac
     done
     if [[ "$material" == true ]]; then break; fi
-  done < <(git diff --cached --name-status -z --diff-filter=AMR --)
+  done < <(git diff --cached --name-status -z --diff-filter=AMRD --)
   if [[ "$material" != true ]] && ! branch_has_material_delivery; then
     echo "GOV-AGENT-HOST-007: staged change contains only ticket tracking carriers." >&2
     echo "  Add a material deliverable, or emit an external no-change receipt without committing." >&2

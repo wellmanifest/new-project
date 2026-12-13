@@ -94,6 +94,32 @@ class InputBoundaryTests(unittest.TestCase):
                 with self.assertRaises(checker.ContinuityError):
                     checker.validate_index(invalid)
 
+    def test_pending_malformed_shape_has_actionable_example(self):
+        checker = module('work_continuity')
+        for value in ('validation,in-flight', 'validation in-flight idempotency:x',
+                      '{"kind": "validation"}'):
+            with self.subTest(value=value):
+                with self.assertRaises(checker.ContinuityError) as raised:
+                    checker.parse_pending(value)
+                self.assertEqual(raised.exception.code, 'GOV-CONTINUITY-001')
+                message = str(raised.exception)
+                self.assertIn(
+                    'JSON must be' if value.startswith('{') else 'comma-separated fields',
+                    message)
+                self.assertIn('Example: --pending', message)
+
+    def test_pending_json_is_an_accepted_shape(self):
+        checker = module('work_continuity')
+        effect = checker.parse_pending(
+            '{"kind":"validation","state":"in-flight",'
+            '"idempotencyKey":"idempotency:continuity-validation"}')
+        self.assertEqual(effect, {
+            'kind': 'validation',
+            'state': 'in-flight',
+            'idempotencyKey': 'idempotency:continuity-validation',
+            'effectRef': None,
+        })
+
     def test_package_guard_command_executes_installed_checker(self):
         package = json.loads((ROOT / 'governance/package-manifest.json').read_text())
         with tempfile.TemporaryDirectory() as directory:
