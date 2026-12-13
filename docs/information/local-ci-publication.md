@@ -231,3 +231,26 @@ with the documentation placement checker.
 For a scoped instructions-only rollout, preserve the target's custom policy,
 record the exact standard revision/document digest and explicitly label the
 result as publication-policy adoption, not full governance or runtime adoption.
+
+## CI `refresh-repo` hook and parallel PR hygiene
+
+When a repository's CI workflow or local-verification profile changes, refresh
+the Validator direct-PR registry cache incrementally instead of waiting for a
+full scheduled scan:
+
+```bash
+refresh-direct-pr-registry.sh --repo-root <repo-path>
+```
+
+Keep parallel PRs conflict-free and safe for autonomous Validator convergence:
+
+- Allocate each delivery unit in its own linked worktree under
+  `.worktrees/ticket-NNN--<slug>` with one writer and a valid change lease.
+- Never share or edit another active writer's worktree or branch.
+- Avoid unnecessary cross-PR edits to shared index files (such as
+  `project/TICKETS.md`); when an earlier PR merges and shifts `origin/main`,
+  reconcile by merging `origin/main` into the ticket branch with the required
+  ticket ID in the merge commit subject.
+- On `PUBLICATION_REPOSITORY_BUSY`, preserve the exact head and retry through
+  the controller queue rather than bypassing the publication lock or using
+  personal `gh pr merge`.
