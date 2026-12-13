@@ -111,6 +111,23 @@ class WorkStartTest(unittest.TestCase):
     def test_clean_primary_is_candidate_not_authority(self):
         self.assertEqual(self.report()["route"], "NEW_TICKET_CANDIDATE")
 
+    def test_out_of_stream_path_names_the_owning_workstream(self):
+        with self.assertRaisesRegex(start.ScopeOwnershipError, r"ui/a\.txt.*owned by ui"):
+            start.inspect(self.root, "api", ["ui/a.txt"])
+        result = subprocess.run(
+            [sys.executable, str(self.root / ".governance/work_start_check.py"),
+             "--root", str(self.root), "--workstream", "api",
+             "--path", "ui/a.txt", "--allocation-check"],
+            capture_output=True, text=True)
+        self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+        report = json.loads(result.stdout)
+        self.assertIn("owned by ui", report["reason"])
+        self.assertIn("--workstream", report["reason"])
+
+    def test_unowned_path_is_not_silently_attributed_to_the_chosen_stream(self):
+        with self.assertRaisesRegex(start.ScopeOwnershipError, "no declared workstream"):
+            start.inspect(self.root, "api", ["docs/unowned.txt"])
+
     def remote(self, *, publish=True):
         remote = Path(self.temp.name) / "remote.git"
         self.git(self.root, "init", "--bare", str(remote))

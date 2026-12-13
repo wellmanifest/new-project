@@ -34,6 +34,10 @@ class ObservationError(ValueError):
     pass
 
 
+class ScopeOwnershipError(ObservationError):
+    """Requested material paths belong to other declared workstreams."""
+
+
 class UnknownWorkstream(ObservationError):
     """The requested workstream is not declared; a caller input error, not divergent local work."""
 
@@ -1430,6 +1434,25 @@ def inspect(root, workstream, requested_paths=(), ticket=None, storage=None,
         raise ObservationError("Existing ticket requires ownership/layout reconciliation")
     if selected and any(not path_ignored(p, tuple(selected["allowedPaths"])) for p in requested):
         raise ObservationError("Requested scope exceeds the existing intent")
+    if selected is None and not bootstrap_adoption_digest:
+        outside = []
+        for path in requested:
+            if intersects([path], stream["ownedPaths"]):
+                continue
+            owners = [
+                name for name, declaration in declared.items()
+                if intersects([path], declaration.get("ownedPaths", []))
+            ]
+            outside.append((path, owners))
+        if outside:
+            details = "; ".join(
+                f"{path} (owned by {', '.join(owners) if owners else 'no declared workstream'})"
+                for path, owners in outside
+            )
+            raise ScopeOwnershipError(
+                f"Requested path(s) are outside workstream '{workstream}': {details}. "
+                f"Re-run with the owning --workstream, or choose paths under {workstream}."
+            )
     comparison_sha = selected["headSha"] if selected else target_sha
     blockers = []
     active_tickets = set()
@@ -1711,6 +1734,11 @@ def main(argv=None):
         # secret-bearing input never leak there. The real cause is written
         # to a local-only log instead of being discarded (see
         # _record_observation_failure).
+        if isinstance(error, ScopeOwnershipError):
+            print(json.dumps({"schema": SCHEMA, "readOnly": True, "grantsAuthority": False,
+                              "createsWorktree": False, "route": "RECONCILE", "diagnostic": CODE,
+                              "reason": "GOV-WORKSTREAM-003: " + str(error)}))
+            return 3
         if isinstance(error, UnknownWorkstream):
             # The whole cause fits on stdout, so nothing is logged. Declared
             # names come from the checked-in manifest and disclose nothing;
