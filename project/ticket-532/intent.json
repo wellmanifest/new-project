@@ -12,7 +12,8 @@
     "project/ticket-532/**",
     "TODO.md",
     "project/TICKETS.md",
-    "scripts/generate_required_checks.py"
+    "scripts/generate_required_checks.py",
+    "packages/wellman/src/wellman/_bundled/generate_required_checks.py"
   ],
   "forbiddenPaths": [
     "project/ticket-*/user-*.md"
@@ -43,7 +44,8 @@
         {
           "name": "governance",
           "paths": [
-            "scripts/generate_required_checks.py"
+            "scripts/generate_required_checks.py",
+    "packages/wellman/src/wellman/_bundled/generate_required_checks.py"
           ]
         }
       ],
