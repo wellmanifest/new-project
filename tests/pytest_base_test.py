@@ -99,7 +99,7 @@ class PytestBaseTests(unittest.TestCase):
         (project / 'governance-check.bat').write_text('@echo off\necho invoked>gate-invoked\n')
         session = SimpleNamespace(config=SimpleNamespace(rootpath=self.root))
         with self.assertRaisesRegex(BRIDGE.GovernanceGateError, 'GOV-PACKAGING-003'):
-            BRIDGE.pytest_sessionstart(session)
+            BRIDGE._run_governance_gate(session)
         self.assertFalse((self.root / 'gate-invoked').exists())
 
     def test_collect_only_needs_no_base_or_gate(self):

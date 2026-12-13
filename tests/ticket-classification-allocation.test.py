@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """Classification validation must precede every allocator identity effect."""
+import contextlib
 import importlib.util
+import io
 import json
 from pathlib import Path
 import subprocess
+from types import SimpleNamespace
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -60,6 +63,43 @@ class ClassificationAllocationTest(unittest.TestCase):
                          'classification-validator', dimension, value],
                         cwd=ROOT, capture_output=True, text=True)
                     self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_repair_kind_alias_maps_to_bug_with_an_actionable_hint(self):
+        case = self.allocator()
+        result = case.allocate('--kind', 'REPAIR', '--priority', 'P1', '--origin', 'health')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('using BUG', result.stderr)
+        intent = json.loads(
+            (case.root / '.worktrees/ticket-001--canonical-ticket/project/ticket-001/intent.json')
+            .read_text(encoding='utf-8'))
+        self.assertEqual(intent['classification']['kind'], 'BUG')
+
+    def test_registered_request_normalizes_repair_before_validation(self):
+        spec = importlib.util.spec_from_file_location(
+            'ticket_allocation_alias_fixture', ROOT / 'scripts/ticket_allocation.py')
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        config = {
+            'mode': 'registered',
+            'allocator': {'processUri': 'process://registry/tickets/allocate'},
+        }
+        for value in ('REPAIR', 'repair'):
+            with self.subTest(value=value):
+                args = SimpleNamespace(
+                    allocation_key='PLF-repair-alias-001',
+                    agent='codex',
+                    workstream='application',
+                    kind=value,
+                    priority='P1',
+                    origin='health',
+                    repository_ref='git+ssh://github.com/example/repo',
+                    title='Repair alias',
+                )
+                stderr = io.StringIO()
+                with contextlib.redirect_stderr(stderr):
+                    request = module.request_value(args, config)
+                self.assertEqual(request['classification']['kind'], 'BUG')
+                self.assertIn('using BUG', stderr.getvalue())
 
     def test_template_and_fallback_preserve_unicode_title_and_valid_classification(self):
         title = 'Zażółć "gęślą" \\ ścieżka'
