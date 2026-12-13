@@ -95,13 +95,35 @@ from types import SimpleNamespace
 import wellmanifest_governance
 
 session = SimpleNamespace(config=SimpleNamespace(rootpath=Path.cwd()))
-wellmanifest_governance.pytest_sessionstart(session)
+try:
+    wellmanifest_governance._run_governance_gate(session)
+except wellmanifest_governance.GovernanceGateError as error:
+    assert "GOV-PACKAGING-003" in str(error), str(error)
+    raise SystemExit(1)
+else:
+    raise AssertionError("negative governance verdict was accepted")
 PY
 ); then
   fail "negative governance verdict must stop the pytest lifecycle"
 fi
 [[ "$(cat "$fixture/.governance-invocations")" == "2" ]] \
   || fail "negative path must still invoke the managed gate exactly once"
+
+# A real pytest run must report the gate verdict, not an internal error.
+set +e
+(
+  cd "$fixture"
+  python3 -m pytest -p wellmanifest_governance -q
+) >"$tmp/pytest-reject.out" 2>&1
+pytest_status=$?
+set -e
+[[ "$pytest_status" -eq 1 ]] \
+  || fail "governance rejection must exit 1, got $pytest_status: $(cat "$tmp/pytest-reject.out")"
+if grep -q "INTERNALERROR" "$tmp/pytest-reject.out"; then
+  fail "governance rejection must not produce INTERNALERROR: $(cat "$tmp/pytest-reject.out")"
+fi
+grep -q "GOV-PACKAGING-003" "$tmp/pytest-reject.out" \
+  || fail "governance rejection must name GOV-PACKAGING-003: $(cat "$tmp/pytest-reject.out")"
 
 source_repo="$tmp/source"
 shallow="$tmp/shallow"
@@ -177,7 +199,7 @@ assert "governance-check.bat" in str(invoked_command[2]), f"expected bat in comm
 # before attempting Git resolution or launching a nonexistent shell script.
 with patch.object(sys, "platform", "linux"), patch("subprocess.run") as run:
     try:
-        wellmanifest_governance.pytest_sessionstart(session)
+        wellmanifest_governance._run_governance_gate(session)
     except wellmanifest_governance.GovernanceGateError as error:
         assert "GOV-PACKAGING-003" in str(error), str(error)
     else:
