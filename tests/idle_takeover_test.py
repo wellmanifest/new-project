@@ -705,6 +705,20 @@ class LocalContinuationTest(unittest.TestCase):
         self.assertEqual(runtime.continue_local_lease(self.case.checkout, self.request_path, self.actor,
                                                     self.session, recover=False, renew=True), result)
 
+    def test_renewal_request_inside_repository_points_to_external_placement(self):
+        before = self.expire_claimed()
+        self.renewal_request(before)
+        inside = self.case.checkout / ".subactor" / "renewal.json"
+        inside.parent.mkdir(parents=True, exist_ok=True)
+        inside.write_bytes(self.request_path.read_bytes())
+        with self.assertRaises(PermissionError) as raised:
+            runtime.continue_local_lease(
+                self.case.checkout, inside, self.actor, self.session,
+                recover=False, renew=True)
+        message = str(raised.exception)
+        self.assertIn("outside the repository", message)
+        self.assertIn("idle-takeover-requests", message)
+
     def test_renewal_refuses_another_owner_a_live_lease_and_a_stale_cas(self):
         before = self.expire_claimed()
         self.renewal_request(before, "renew-foreign")
