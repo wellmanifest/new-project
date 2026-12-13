@@ -110,13 +110,14 @@ fi
   || fail "negative path must still invoke the managed gate exactly once"
 
 # A real pytest run must report the gate verdict, not an internal error.
-set +e
-(
+if (
   cd "$fixture"
   python3 -m pytest -p wellmanifest_governance -q
-) >"$tmp/pytest-reject.out" 2>&1
-pytest_status=$?
-set -e
+) >"$tmp/pytest-reject.out" 2>&1; then
+  pytest_status=0
+else
+  pytest_status=$?
+fi
 [[ "$pytest_status" -eq 1 ]] \
   || fail "governance rejection must exit 1, got $pytest_status: $(cat "$tmp/pytest-reject.out")"
 if grep -q "INTERNALERROR" "$tmp/pytest-reject.out"; then
