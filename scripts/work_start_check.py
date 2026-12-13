@@ -195,6 +195,19 @@ def manifest_at(root):
     raise ObservationError("Governance manifest missing")
 
 
+def standard_adoption_plan_present(root: Path) -> bool:
+    """An exact first-adoption plan owns its baseline paths before projection."""
+    path = root / ".subactor/receipts/allocation-plan.json"
+    if path.is_symlink() or not path.is_file():
+        return False
+    try:
+        value = read_json(path)
+    except (ObservationError, OSError, ValueError):
+        return False
+    return (isinstance(value, dict)
+            and value.get("schema") == "new-project.standard-adoption-plan/v1")
+
+
 def patterns(values):
     if (not isinstance(values, list) or not values or
             any(not isinstance(p, str) or not p or p.startswith(("/", "!")) or
@@ -1434,7 +1447,8 @@ def inspect(root, workstream, requested_paths=(), ticket=None, storage=None,
         raise ObservationError("Existing ticket requires ownership/layout reconciliation")
     if selected and any(not path_ignored(p, tuple(selected["allowedPaths"])) for p in requested):
         raise ObservationError("Requested scope exceeds the existing intent")
-    if selected is None and not bootstrap_adoption_digest:
+    if (selected is None and not bootstrap_adoption_digest
+            and not standard_adoption_plan_present(root)):
         packaging_paths = set()
         docker = manifest.get("docker")
         if isinstance(docker, dict):
@@ -1449,7 +1463,10 @@ def inspect(root, workstream, requested_paths=(), ticket=None, storage=None,
                 packaging_paths.update(item for item in dependency_paths if isinstance(item, str))
         # First adoption still owns the committed version/changelog seeds even
         # when a later workstream owns them for routine tickets.
-        packaging_paths.update(("VERSION", "CHANGELOG.md"))
+        packaging_paths.update((
+            "VERSION", "CHANGELOG.md", ".gitattributes",
+            ".github/workflows/new-project-branch-hygiene.yml",
+        ))
         outside = []
         for path in requested:
             if workstream == "governance" and path in packaging_paths:
