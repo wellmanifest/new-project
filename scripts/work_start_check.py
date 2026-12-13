@@ -34,6 +34,10 @@ class ObservationError(ValueError):
     pass
 
 
+class ScopeOwnershipError(ObservationError):
+    """Requested material paths belong to other declared workstreams."""
+
+
 class UnknownWorkstream(ObservationError):
     """The requested workstream is not declared; a caller input error, not divergent local work."""
 
@@ -189,6 +193,19 @@ def manifest_at(root):
                 raise ObservationError("Unsupported governance manifest")
             return manifest
     raise ObservationError("Governance manifest missing")
+
+
+def standard_adoption_plan_present(root: Path) -> bool:
+    """An exact first-adoption plan owns its baseline paths before projection."""
+    path = root / ".subactor/receipts/allocation-plan.json"
+    if path.is_symlink() or not path.is_file():
+        return False
+    try:
+        value = read_json(path)
+    except (ObservationError, OSError, ValueError):
+        return False
+    return (isinstance(value, dict)
+            and value.get("schema") == "new-project.standard-adoption-plan/v1")
 
 
 def patterns(values):
@@ -1430,6 +1447,46 @@ def inspect(root, workstream, requested_paths=(), ticket=None, storage=None,
         raise ObservationError("Existing ticket requires ownership/layout reconciliation")
     if selected and any(not path_ignored(p, tuple(selected["allowedPaths"])) for p in requested):
         raise ObservationError("Requested scope exceeds the existing intent")
+    if (selected is None and not bootstrap_adoption_digest
+            and not standard_adoption_plan_present(root)):
+        packaging_paths = set()
+        docker = manifest.get("docker")
+        if isinstance(docker, dict):
+            for key in ("dockerfiles", "composeFiles"):
+                value = docker.get(key)
+                if isinstance(value, list):
+                    packaging_paths.update(item for item in value if isinstance(item, str))
+        delivery_policy = manifest.get("delivery")
+        if isinstance(delivery_policy, dict):
+            dependency_paths = delivery_policy.get("dependencyManifestPaths")
+            if isinstance(dependency_paths, list):
+                packaging_paths.update(item for item in dependency_paths if isinstance(item, str))
+        # First adoption still owns the committed version/changelog seeds even
+        # when a later workstream owns them for routine tickets.
+        packaging_paths.update((
+            "VERSION", "CHANGELOG.md", ".gitattributes",
+            ".github/workflows/new-project-branch-hygiene.yml",
+        ))
+        outside = []
+        for path in requested:
+            if workstream == "governance" and path in packaging_paths:
+                continue
+            if intersects([path], stream["ownedPaths"]):
+                continue
+            owners = [
+                name for name, declaration in declared.items()
+                if intersects([path], declaration.get("ownedPaths", []))
+            ]
+            outside.append((path, owners))
+        if outside:
+            details = "; ".join(
+                f"{path} (owned by {', '.join(owners) if owners else 'no declared workstream'})"
+                for path, owners in outside
+            )
+            raise ScopeOwnershipError(
+                f"Requested path(s) are outside workstream '{workstream}': {details}. "
+                f"Re-run with the owning --workstream, or choose paths under {workstream}."
+            )
     comparison_sha = selected["headSha"] if selected else target_sha
     blockers = []
     active_tickets = set()
@@ -1711,6 +1768,11 @@ def main(argv=None):
         # secret-bearing input never leak there. The real cause is written
         # to a local-only log instead of being discarded (see
         # _record_observation_failure).
+        if isinstance(error, ScopeOwnershipError):
+            print(json.dumps({"schema": SCHEMA, "readOnly": True, "grantsAuthority": False,
+                              "createsWorktree": False, "route": "RECONCILE", "diagnostic": CODE,
+                              "reason": "GOV-WORKSTREAM-003: " + str(error)}))
+            return 3
         if isinstance(error, UnknownWorkstream):
             # The whole cause fits on stdout, so nothing is logged. Declared
             # names come from the checked-in manifest and disclose nothing;
