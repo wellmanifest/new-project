@@ -2,8 +2,8 @@
 
 - **ID**: ticket-520
 - **Owner**: unresolved:human
-- **Status**: IN_PROGRESS
-- **Workflow state**: EDIT
+- **Status**: DONE
+- **Workflow state**: DONE
 - **Utworzono**: 2026-12-12
 
 ## Cel i Zakres
@@ -58,6 +58,16 @@ ręcznie dzisiaj w `semcod/planfile`.
   [#757](https://github.com/wellmanifest/new-project/issues/757).
 - `tests/scope_ownership_message_test.py`: 11 passed (3 nowe); manifest nadal parsuje się i
   `errors/**` jest rozłączne z `error/**` (integration).
+
+## Publikacja
+
+- PR [#758](https://github.com/wellmanifest/new-project/pull/758) zmergowany
+  niezależnie przez `ifuri-validator-agent[bot]` `2026-12-12T18:32:49Z`.
+- Head `fb6f399628f617f62c787bb1cca528b7e0831210`; merge commit
+  `d1e9129c1d27888d6c1feb917c0cdc34bb38405f`.
+- Wymagane checki `onedev/local-verify`, `test` i `windows-governance` przeszły;
+  terminal receipt
+  `83fe548bd54d46ac0f83678ed6dc79e45af66c7e68239bf5e860645be92c8d2d`.
 
 
 ## Granica katalogu

@@ -408,6 +408,32 @@ class WorkStartTest(unittest.TestCase):
         self.assertEqual(entry["status"], "QUARANTINED_UNREADABLE")
         self.assertFalse(entry["active"])
 
+    def test_readable_quarantined_or_recovery_ticket_is_not_active_work(self):
+        roots = (
+            (self.root / ".worktrees" / ".quarantine" / "PLF-756-fixture", "ticket/008-quarantined", "ticket-008"),
+            (self.root / ".subactor" / "recovery" / "ticket-756", "ticket/009-recovery", "ticket-009"),
+        )
+        for index, (path, branch, ticket) in enumerate(roots, start=8):
+            with self.subTest(path=path):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                self.git(self.root, "worktree", "add", "-b", branch, str(path))
+                directory = path / "project" / ticket
+                directory.mkdir()
+                (directory / "README.md").write_text("- **Status**: IN_PROGRESS\n")
+                (directory / "intent.json").write_text(json.dumps({
+                    "schema": "new-project.intent/v3",
+                    "ticket": ticket,
+                    "workstream": "api",
+                    "allowedPaths": ["api/**"],
+                }))
+                result = self.report(stream="ui")
+                self.assertEqual(result["route"], "NEW_TICKET_CANDIDATE")
+                self.assertEqual(result["activeTicketCount"], 0)
+                self.assertEqual(result["blockers"], [])
+                entry = next(e for e in result["worktrees"] if e["ticket"] == ticket)
+                self.assertFalse(entry["active"])
+                self.assertEqual(entry["activityAuthority"], "preserved-evidence")
+
     def test_unreadable_intent_outside_quarantine_still_fails_closed(self):
         path = self.sibling()
         (path / "project" / "ticket-001" / "intent.json").write_text("{\n<<<<<<< HEAD\n")
