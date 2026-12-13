@@ -1,0 +1,81 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-533",
+  "summary": "Allow initial empty-remote seed-baseline push in pre-push hook",
+  "workstream": "governance",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-533/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    ".githooks/pre-push",
+    "template/files/pre-push.template.sh",
+    "tests/pre_push_hook_test.py",
+    "error/GOV-PUSH.md"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "76b36d8f5cf91988b1efcab10cffc6ba591c43ac",
+    "targetBranch": "main",
+    "outcome": "Allow one fail-closed initial empty-remote seed-baseline push to target branch while refusing all other direct pushes with GOV-PUSH-001.",
+    "nonGoals": [
+      "Permit non-seed pushes, second commits, or updates to existing remote target branches",
+      "Modify already-adopted downstream repositories before next wellman upgrade"
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 20,
+    "budgets": {
+      "maxImplementationFiles": 30,
+      "maxAffectedComponents": 3,
+      "maxPublicInterfaceChanges": 3,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Verify exact remote_sha == 0000..., single-root seed commit with zero product paths, and matching .subactor/receipts/seed-baseline.json before exempting GOV-PUSH-001 on initial seed push.",
+      "components": [
+        {
+          "name": "governance",
+          "paths": [
+            ".githooks/pre-push",
+            "template/files/pre-push.template.sh",
+            "tests/pre_push_hook_test.py",
+            "error/GOV-PUSH.md"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Restore accepted base 76b36d8f5cf91988b1efcab10cffc6ba591c43ac; revert pull request if verification fails."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "diff -u .githooks/pre-push template/files/pre-push.template.sh",
+          "python3 -m pytest -q tests/pre_push_hook_test.py tests/seed_baseline_test.py",
+          "bash tests/agent-hosts.test.sh",
+          "./project/governance-check.sh --actor agent --base origin/main --head HEAD"
+        ],
+        "evidence": "Initial empty-remote seed-baseline push admitted once; follow-up main pushes, forged product seeds, symlinked receipts, and two-commit histories refused with GOV-PUSH-001."
+      }
+    ]
+  }
+}
