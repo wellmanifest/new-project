@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## [0.20.176] - 2026-12-14
+
+- Admit a single-root initial empty-remote `seed-baseline` push in `.githooks/pre-push` (`remote_sha == 0000...`, verified `.subactor/receipts/seed-baseline.json`, zero product paths) while refusing every other direct target push with `GOV-PUSH-001`. [ticket-533]
+- Standardize the `refresh-repo` hook, parallel PR hygiene docs, and post-write `refresh-direct-pr-registry.sh` invocation (`required-checks.json`). [ticket-531, ticket-532]
+- Preserve first-adoption baseline and packaging paths cleanly, name owning workstreams on out-of-stream path claims, and point in-repo idle-takeover requests to an external path. [ticket-529, ticket-530]
+- Improve continuity `--pending` diagnostics, align `REPAIR` allocation hints to `BUG`, keep pytest governance exits structured, preserve quarantine evidence without active claims, base `--refresh-remote` worktrees on `origin/main`, accept merge-commit subjects in `commit-msg`, own standard artifact paths in the default manifest, and default `idleTakeover` to 10 minutes. [ticket-518, ticket-519, ticket-520, ticket-521, ticket-522, ticket-524, ticket-525, ticket-526, ticket-527, ticket-528]
+
 ## [0.20.175] - 2026-12-11
 
 - The pre-commit material-delivery gate counts a staged deletion (`--diff-filter=AMRD`), so a ticket whose only change removes a stray file commits instead of failing `GOV-AGENT-HOST-007`. [ticket-753]
