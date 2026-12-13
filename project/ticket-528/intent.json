@@ -23,7 +23,7 @@
   "conflictsWith": [],
   "integrationTicket": null,
   "delivery": {
-    "acceptedBaseSha": "6fea0f1166232b609421781385c81a53ec0e9031",
+    "acceptedBaseSha": "17f1a4c63e63fe8afa9da264d9c14a98653c3cc9",
     "targetBranch": "main",
     "outcome": "Make continuity --pending failures actionable (GITHUB-660)",
     "nonGoals": [
