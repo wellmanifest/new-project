@@ -4,7 +4,6 @@ import importlib.util
 import json
 import os
 from pathlib import Path
-import pytest
 import subprocess
 import sys
 import tempfile
@@ -104,6 +103,8 @@ class PytestBaseTests(unittest.TestCase):
         self.assertFalse((self.root / 'gate-invoked').exists())
 
     def test_sessionstart_turns_gate_rejection_into_a_structured_pytest_exit(self):
+        import pytest
+
         session = SimpleNamespace(config=SimpleNamespace(rootpath=self.root))
         with self.assertRaises(pytest.exit.Exception) as raised:
             BRIDGE.pytest_sessionstart(session)
