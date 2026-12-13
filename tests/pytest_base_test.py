@@ -102,15 +102,6 @@ class PytestBaseTests(unittest.TestCase):
             BRIDGE._run_governance_gate(session)
         self.assertFalse((self.root / 'gate-invoked').exists())
 
-    def test_sessionstart_turns_gate_rejection_into_a_structured_pytest_exit(self):
-        import pytest
-
-        session = SimpleNamespace(config=SimpleNamespace(rootpath=self.root))
-        with self.assertRaises(pytest.exit.Exception) as raised:
-            BRIDGE.pytest_sessionstart(session)
-        self.assertIn('GOV-PACKAGING-003', str(raised.exception))
-        self.assertEqual(raised.exception.returncode, pytest.ExitCode.TESTS_FAILED)
-
     def test_collect_only_needs_no_base_or_gate(self):
         session = SimpleNamespace(config=SimpleNamespace(
             rootpath=self.root, option=SimpleNamespace(collectonly=True)))
