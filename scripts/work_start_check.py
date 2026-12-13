@@ -1435,8 +1435,22 @@ def inspect(root, workstream, requested_paths=(), ticket=None, storage=None,
     if selected and any(not path_ignored(p, tuple(selected["allowedPaths"])) for p in requested):
         raise ObservationError("Requested scope exceeds the existing intent")
     if selected is None and not bootstrap_adoption_digest:
+        packaging_paths = set()
+        docker = manifest.get("docker")
+        if isinstance(docker, dict):
+            for key in ("dockerfiles", "composeFiles"):
+                value = docker.get(key)
+                if isinstance(value, list):
+                    packaging_paths.update(item for item in value if isinstance(item, str))
+        delivery_policy = manifest.get("delivery")
+        if isinstance(delivery_policy, dict):
+            dependency_paths = delivery_policy.get("dependencyManifestPaths")
+            if isinstance(dependency_paths, list):
+                packaging_paths.update(item for item in dependency_paths if isinstance(item, str))
         outside = []
         for path in requested:
+            if workstream == "governance" and path in packaging_paths:
+                continue
             if intersects([path], stream["ownedPaths"]):
                 continue
             owners = [
