@@ -459,6 +459,16 @@ raise SystemExit(0 if sys.argv[3] in values else 1)' "$dsl" "$dimension" "$value
   fi
 }
 
+normalize_kind_alias() {
+  case "$KIND" in
+    [Rr][Ee][Pp][Aa][Ii][Rr])
+      echo "GOV-CLASS-001: '$KIND' is a lifecycle action, not a work kind; using BUG. Pass --kind BUG to make the classification explicit." >&2
+      KIND=BUG
+      ;;
+  esac
+}
+
+normalize_kind_alias
 require_classification_value kind "$KIND"
 require_classification_value priority "$PRIORITY"
 require_classification_value origin "$ORIGIN"
