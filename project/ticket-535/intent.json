@@ -1,0 +1,71 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-535",
+  "summary": "Bump local-ci-publication metadata to v7",
+  "workstream": "governance",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P2",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-535/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "docs/information/local-ci-publication.md"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "fbb3607dee7f8048f9b960e6d38a3d64dfb49949",
+    "targetBranch": "main",
+    "outcome": "Bump local-ci-publication metadata to v7",
+    "nonGoals": [
+      "Out-of-scope changes outside the declared ticket paths."
+    ],
+    "complexity": "XS",
+    "estimatedMinutes": 10,
+    "budgets": {
+      "maxImplementationFiles": 30,
+      "maxAffectedComponents": 3,
+      "maxPublicInterfaceChanges": 3,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Bounded delivery scaffold for ticket-535 (governance); refine before implementation if scope expands.",
+      "components": [
+        {
+          "name": "governance",
+          "paths": [
+            "docs/information/local-ci-publication.md"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Restore accepted base fbb3607dee7f8048f9b960e6d38a3d64dfb49949; revert pull request if verification fails."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "./project/governance-check.sh"
+        ],
+        "evidence": "Governance gate and targeted ticket verification pass."
+      }
+    ]
+  }
+}
