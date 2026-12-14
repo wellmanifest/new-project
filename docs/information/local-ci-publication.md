@@ -3,14 +3,14 @@
   "schema": "wellmanifest.docs/document/v1",
   "id": "local-ci-publication",
   "kind": "information",
-  "version": 6,
+  "version": 7,
   "title": "Local OneDev verification and independent Validator publication",
   "status": "proposed",
   "owner": "wellmanifest/new-project",
   "created": "2026-09-07",
-  "updated": "2026-10-22",
-  "review_after": "2026-11-22",
-  "source_revision": "1faf2fd4a0ea990dbc58f7efc51e2e50bb4f5545",
+  "updated": "2026-12-14",
+  "review_after": "2027-01-14",
+  "source_revision": "fbb3607dee7f8048f9b960e6d38a3d64dfb49949",
   "affected_repositories": [
     "wellmanifest/new-project"
   ],
@@ -241,6 +241,9 @@ full scheduled scan:
 ```bash
 refresh-direct-pr-registry.sh --repo-root <repo-path>
 ```
+
+Run the hook after the required-checks artifacts are generated; a
+pre-generation run is stale and must not be treated as coverage.
 
 Keep parallel PRs conflict-free and safe for autonomous Validator convergence:
 
