@@ -111,6 +111,23 @@ class WorkStartTest(unittest.TestCase):
     def test_clean_primary_is_candidate_not_authority(self):
         self.assertEqual(self.report()["route"], "NEW_TICKET_CANDIDATE")
 
+    def test_out_of_stream_path_names_the_owning_workstream(self):
+        with self.assertRaisesRegex(start.ScopeOwnershipError, r"ui/a\.txt.*owned by ui"):
+            start.inspect(self.root, "api", ["ui/a.txt"])
+        result = subprocess.run(
+            [sys.executable, str(self.root / ".governance/work_start_check.py"),
+             "--root", str(self.root), "--workstream", "api",
+             "--path", "ui/a.txt", "--allocation-check"],
+            capture_output=True, text=True)
+        self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+        report = json.loads(result.stdout)
+        self.assertIn("owned by ui", report["reason"])
+        self.assertIn("--workstream", report["reason"])
+
+    def test_unowned_path_is_not_silently_attributed_to_the_chosen_stream(self):
+        with self.assertRaisesRegex(start.ScopeOwnershipError, "no declared workstream"):
+            start.inspect(self.root, "api", ["docs/unowned.txt"])
+
     def remote(self, *, publish=True):
         remote = Path(self.temp.name) / "remote.git"
         self.git(self.root, "init", "--bare", str(remote))
@@ -407,6 +424,32 @@ class WorkStartTest(unittest.TestCase):
         entry = next(e for e in result["worktrees"] if e["ticket"] == "ticket-009")
         self.assertEqual(entry["status"], "QUARANTINED_UNREADABLE")
         self.assertFalse(entry["active"])
+
+    def test_readable_quarantined_or_recovery_ticket_is_not_active_work(self):
+        roots = (
+            (self.root / ".worktrees" / ".quarantine" / "PLF-756-fixture", "ticket/008-quarantined", "ticket-008"),
+            (self.root / ".subactor" / "recovery" / "ticket-756", "ticket/009-recovery", "ticket-009"),
+        )
+        for index, (path, branch, ticket) in enumerate(roots, start=8):
+            with self.subTest(path=path):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                self.git(self.root, "worktree", "add", "-b", branch, str(path))
+                directory = path / "project" / ticket
+                directory.mkdir()
+                (directory / "README.md").write_text("- **Status**: IN_PROGRESS\n")
+                (directory / "intent.json").write_text(json.dumps({
+                    "schema": "new-project.intent/v3",
+                    "ticket": ticket,
+                    "workstream": "api",
+                    "allowedPaths": ["api/**"],
+                }))
+                result = self.report(stream="ui")
+                self.assertEqual(result["route"], "NEW_TICKET_CANDIDATE")
+                self.assertEqual(result["activeTicketCount"], 0)
+                self.assertEqual(result["blockers"], [])
+                entry = next(e for e in result["worktrees"] if e["ticket"] == ticket)
+                self.assertFalse(entry["active"])
+                self.assertEqual(entry["activityAuthority"], "preserved-evidence")
 
     def test_unreadable_intent_outside_quarantine_still_fails_closed(self):
         path = self.sibling()

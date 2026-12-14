@@ -391,6 +391,117 @@ class PrePushHookTest(unittest.TestCase):
             result = git(self.repo, "commit", "-m", "ordinary local audit change", check=False)
             self.assertEqual(result.returncode, 0, result.stderr)
 
+    def _build_seed_repo(self, name: str, hook_source: Path, *, extra_product_file: bool = False) -> tuple[Path, Path, str]:
+        base = self.tmp / name
+        remote = base / "remote.git"
+        repo = base / "repo"
+        git(self.tmp, "init", "-q", "--bare", "-b", "main", str(remote))
+        git(self.tmp, "init", "-q", "-b", "main", str(repo))
+        (repo / ".githooks").mkdir(parents=True)
+        shutil.copy2(hook_source, repo / ".githooks/pre-push")
+        (repo / ".githooks/pre-push").chmod(0o755)
+        git(repo, "config", "core.hooksPath", ".githooks")
+        git(repo, "remote", "add", "origin", str(remote))
+
+        pkg = {
+            "schema": "new-project.package-manifest/v1",
+            "files": [
+                {"source": "template/files/pre-push.template.sh", "target": ".githooks/pre-push", "strategy": "managed", "executable": True},
+                {"source": "governance/package-manifest.json", "target": ".governance/package-manifest.json", "strategy": "managed", "executable": False},
+            ],
+        }
+        pkg_bytes = json.dumps(pkg, sort_keys=True).encode("utf-8")
+        (repo / ".governance").mkdir()
+        (repo / ".governance/package-manifest.json").write_bytes(pkg_bytes)
+        (repo / ".governance/manifest.json").write_text(json.dumps({"schema": "new-project.governance/v2", "delivery": {"targetBranches": ["main"]}}))
+        (repo / ".governance/required-checks.json").write_text(json.dumps({"repository": "example/demo"}))
+        lock = {
+            "schema": "new-project.lock/v1",
+            "standard": {"id": "wellmanifest/new-project", "version": "0.20.175", "publicationStatus": "published"},
+            "managedFiles": {".governance/package-manifest.json": hashlib.sha256(pkg_bytes).hexdigest()},
+        }
+        (repo / ".governance/manifest.lock.json").write_text(json.dumps(lock, sort_keys=True))
+        for fname in ("README.md", "VERSION", "CHANGELOG.md", "TODO.md", ".gitignore"):
+            (repo / fname).write_text("seed\n")
+        (repo / "project/ticket-001").mkdir(parents=True)
+        (repo / "project/TICKETS.md").write_text("| ticket-001 | open |\n")
+        (repo / "project/ticket-001/README.md").write_text("# Ticket 001\n")
+        (repo / "project/ticket-001/intent.json").write_text(json.dumps({"schema": "new-project.intent/v3", "ticket": "ticket-001"}))
+        if extra_product_file:
+            (repo / "src").mkdir()
+            (repo / "src/app.py").write_text("print('hi')\n")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "chore: establish governed baseline (ticket-001)")
+        sha = git(repo, "rev-parse", "HEAD").stdout.strip()
+        receipt = {
+            "schema": "new-project.seed-baseline-receipt/v1",
+            "ticket": "ticket-001",
+            "baselineSha": sha,
+            "requestSha256": "a" * 64,
+            "seedProfileRef": "seed-profile:new-project-native",
+            "sourceAuthority": "session-new-repository-only",
+            "productSourcePresent": False,
+            "remoteEffects": 0,
+        }
+        (repo / ".subactor/receipts").mkdir(parents=True)
+        (repo / ".subactor/receipts/seed-baseline.json").write_text(json.dumps(receipt))
+        return repo, remote, sha
+
+    def test_initial_empty_remote_seed_baseline_push_is_allowed_once_and_strictly_bounded(self) -> None:
+        for idx, source in enumerate((HOOK, ROOT / ".githooks/pre-push")):
+            with self.subTest(source=str(source)):
+                # Positive: first push of valid single-root seed commit with receipt succeeds.
+                repo, remote, sha = self._build_seed_repo(f"seed-ok-{idx}", source)
+                ok = git(repo, "push", "-u", "origin", "main", check=False)
+                self.assertEqual(ok.returncode, 0, ok.stderr)
+                self.assertEqual(git(remote, "rev-parse", "refs/heads/main").stdout.strip(), sha)
+
+                # Negative 1: once remote main exists, a second push to main is refused (GOV-PUSH-001).
+                (repo / "README.md").write_text("second commit\n")
+                git(repo, "add", "README.md")
+                git(repo, "commit", "-q", "-m", "follow-up on main")
+                second = git(repo, "push", "origin", "main", check=False)
+                self.assertNotEqual(second.returncode, 0)
+                self.assertIn("GOV-PUSH-001", second.stderr)
+                self.assertEqual(git(remote, "rev-parse", "refs/heads/main").stdout.strip(), sha)
+
+                # Negative 2: product file (src/app.py) in root commit with matching receipt is refused.
+                repo_prod, rem_prod, _ = self._build_seed_repo(f"seed-prod-{idx}", source, extra_product_file=True)
+                res_prod = git(repo_prod, "push", "origin", "main", check=False)
+                self.assertNotEqual(res_prod.returncode, 0)
+                self.assertIn("GOV-PUSH-001", res_prod.stderr)
+                self.assertEqual(git(rem_prod, "show-ref", check=False).stdout.strip(), "")
+
+                # Negative 3: symlinked receipt or another-branch:main refspec is refused.
+                repo_sym, rem_sym, _ = self._build_seed_repo(f"seed-sym-{idx}", source)
+                git(repo_sym, "branch", "ticket/001-other")
+                refspec = git(repo_sym, "push", "origin", "ticket/001-other:main", check=False)
+                self.assertNotEqual(refspec.returncode, 0)
+                self.assertIn("GOV-PUSH-001", refspec.stderr)
+                rfile = repo_sym / ".subactor/receipts/seed-baseline.json"
+                real_copy = repo_sym / "real-receipt.json"
+                shutil.copy2(rfile, real_copy)
+                rfile.unlink()
+                rfile.symlink_to(real_copy)
+                sym_res = git(repo_sym, "push", "origin", "main", check=False)
+                self.assertNotEqual(sym_res.returncode, 0)
+                self.assertIn("GOV-PUSH-001", sym_res.stderr)
+                self.assertEqual(git(rem_sym, "show-ref", check=False).stdout.strip(), "")
+
+                # Negative 4: two-commit history on empty remote is refused.
+                repo_two, rem_two, _ = self._build_seed_repo(f"seed-two-{idx}", source)
+                (repo_two / "README.md").write_text("two\n")
+                git(repo_two, "add", "README.md")
+                git(repo_two, "commit", "-q", "-m", "chore: establish governed baseline (ticket-001)")
+                two_sha = git(repo_two, "rev-parse", "HEAD").stdout.strip()
+                rpath2 = repo_two / ".subactor/receipts/seed-baseline.json"
+                rec2 = json.loads(rpath2.read_text())
+                rec2["baselineSha"] = two_sha
+                rpath2.write_text(json.dumps(rec2))
+                res_two = git(repo_two, "push", "origin", "main", check=False)
+                self.assertNotEqual(res_two.returncode, 0)
+                self.assertIn("GOV-PUSH-001", res_two.stderr)
+                self.assertEqual(git(rem_two, "show-ref", check=False).stdout.strip(), "")
 
 
 if __name__ == "__main__":

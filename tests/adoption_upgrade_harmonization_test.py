@@ -64,7 +64,7 @@ class AdoptionHarmonizationTest(unittest.TestCase):
         self.assertEqual(manifest["coordination"]["maxActiveTicketsPerWorkstream"], 8)
         self.assertEqual(
             manifest["coordination"]["idleTakeover"],
-            {"enabled": True, "idleMinutes": 15, "leaseMinutes": 120},
+            {"enabled": True, "idleMinutes": 10, "leaseMinutes": 120},
         )
 
     def test_target_owned_coordination_policy_is_closed_and_bounded(self):

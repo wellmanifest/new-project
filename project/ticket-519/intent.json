@@ -1,0 +1,80 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-519",
+  "summary": "Set the default idle takeover threshold to 10 minutes",
+  "workstream": "governance",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-519/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "governance/manifest.default.json",
+    "governance/manifest.hub.json",
+    "error/GOV-IDLE-TAKEOVER.md",
+    "tests/adoption_upgrade_harmonization_test.py",
+    "tests/idle_takeover_test.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "64b02a5b7af7d82e9d826034910f596706ecd534",
+    "targetBranch": "main",
+    "outcome": "New adoptions and the hub treat a ticket as idle after 10 minutes without activity",
+    "nonGoals": [
+      "Do not change leaseMinutes, schema bounds or any ownership check",
+      "Do not rewrite the policy of existing adopters"
+    ],
+    "complexity": "XS",
+    "estimatedMinutes": 10,
+    "budgets": {
+      "maxImplementationFiles": 30,
+      "maxAffectedComponents": 3,
+      "maxPublicInterfaceChanges": 3,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Change the shipped idleMinutes value from 15 to 10 at the owner's request; the manifest stays the only source of the policy.",
+      "components": [
+        {
+          "name": "governance",
+          "paths": [
+            "governance/manifest.default.json",
+            "governance/manifest.hub.json",
+            "error/GOV-IDLE-TAKEOVER.md",
+            "tests/adoption_upgrade_harmonization_test.py",
+            "tests/idle_takeover_test.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Restore accepted base 036e0346826115b3c194466d0b059302f0edbcd3; revert pull request if verification fails."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "./project/governance-check.sh"
+        ],
+        "evidence": "Governance gate and targeted ticket verification pass."
+      }
+    ]
+  }
+}

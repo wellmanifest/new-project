@@ -92,5 +92,49 @@ class DefaultWorkflowOwnershipTests(unittest.TestCase):
         self.assertIn(".github/workflows/ci.yml (owned by infrastructure)", result.stderr)
 
 
+class DefaultManifestOwnershipTests(unittest.TestCase):
+    """Every standard artifact must be routable, or its remediation is a dead end (ticket-520).
+
+    `GOV-LOGS-MISSING` asks for `errors/README.md` and `GOV-PLANFILE-SYNC-002` for a
+    declaration in `.planfile/*.planfile.yaml`. While neither path belonged to a
+    workstream, the first write died on `GOV-WORKSTREAM-003`, so both findings were
+    permanent no matter how correct the remediation text was.
+    """
+
+    STANDARD_ARTIFACTS = (
+        "errors/README.md",
+        ".planfile/github.planfile.yaml",
+        ".planfile/config.yaml",
+    )
+
+    @staticmethod
+    def owned_paths() -> list[tuple[str, str]]:
+        manifest = json.loads((SOURCE / "governance" / "manifest.default.json").read_text(encoding="utf-8"))
+        return [(name, pattern)
+                for name, spec in manifest["coordination"]["workstreams"].items()
+                for pattern in spec.get("ownedPaths", [])]
+
+    def owners(self, artifact: str) -> list[str]:
+        import fnmatch
+        return sorted({name for name, pattern in self.owned_paths()
+                       if fnmatch.fnmatchcase(artifact, pattern)})
+
+    def test_every_standard_artifact_is_owned_by_governance_alone(self):
+        for artifact in self.STANDARD_ARTIFACTS:
+            with self.subTest(artifact=artifact):
+                self.assertEqual(self.owners(artifact), ["governance"])
+
+    def test_sprint_state_stays_out_of_governance(self):
+        manifest = json.loads((SOURCE / "governance" / "manifest.default.json").read_text(encoding="utf-8"))
+        governance = manifest["coordination"]["workstreams"]["governance"]["ownedPaths"]
+        self.assertFalse([pattern for pattern in governance if pattern.startswith(".planfile/sprints")])
+
+    def test_the_overlap_fallback_names_the_prune_command(self):
+        source = (SOURCE / "scripts" / "worktree_overlap_check.py").read_text(encoding="utf-8")
+        self.assertIn("git worktree prune", source)
+        self.assertNotIn("Repair repository metadata or narrow --workspace-root.", source)
+
+
 if __name__ == "__main__":
     unittest.main()
+

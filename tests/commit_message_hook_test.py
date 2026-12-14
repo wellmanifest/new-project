@@ -46,6 +46,30 @@ class CommitMessageHookTests(unittest.TestCase):
         self.git("commit", "-qm", "fix(component,ticket-123): repair")
         self.assertEqual(self.git("rev-list", "--count", "HEAD").stdout.strip(), "1")
 
+    def test_a_merge_commit_keeps_its_generated_subject(self):
+        """Git composes "Merge ..." itself, so the hook must not demand a hand edit."""
+        self.git("commit", "-qm", "fix: initial material (ticket-123)")
+        self.git("checkout", "-q", "-b", "ticket/123-side")
+        (self.repo / "side.txt").write_text("side\n")
+        self.git("add", "side.txt")
+        self.git("commit", "-qm", "fix: side material (ticket-123)")
+        self.git("checkout", "-q", "ticket/123-repair")
+        (self.repo / "material.txt").write_text("main line\n")
+        self.git("add", "material.txt")
+        self.git("commit", "-qm", "fix: main material (ticket-123)")
+        merged = self.git("merge", "--no-ff", "--no-edit", "ticket/123-side", check=False)
+        self.assertEqual(merged.returncode, 0, merged.stderr)
+        parents = self.git("rev-list", "--parents", "-1", "HEAD").stdout.split()
+        self.assertEqual(len(parents), 3, parents)  # the merge brought two parents
+        subject = self.git("log", "-1", "--format=%s").stdout.strip()
+        self.assertTrue(subject.startswith("Merge"), subject)
+
+    def test_an_ordinary_commit_still_needs_the_ticket(self):
+        """The merge exemption must not weaken the plain commit path."""
+        result = self.git("commit", "-m", "fix: repair without a ticket", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("GOV-AGENT-HOST-001", result.stderr)
+
     def test_refused_second_commit_preserves_history_and_staged_work(self):
         self.git("commit", "-qm", "fix: initial material (ticket-123)")
         before = self.git("rev-parse", "HEAD").stdout

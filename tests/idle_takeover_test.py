@@ -414,10 +414,10 @@ class IdleTakeoverPolicyTest(unittest.TestCase):
     def coordination(self, name):
         return json.loads((ROOT / "governance" / name).read_text())["coordination"]
 
-    def test_shipped_manifests_enable_fifteen_minutes(self):
+    def test_shipped_manifests_enable_ten_minutes(self):
         for name in ("manifest.default.json", "manifest.hub.json"):
             coordination = self.coordination(name)
-            self.assertEqual(coordination["idleTakeover"], {"enabled": True, "idleMinutes": 15, "leaseMinutes": 120})
+            self.assertEqual(coordination["idleTakeover"], {"enabled": True, "idleMinutes": 10, "leaseMinutes": 120})
             self.assertTrue(governance.coordination_policy_valid(coordination), name)
         self.assertEqual(self.coordination("manifest.hub.json")["maxActiveTicketsPerWorkstream"], 2)
 
@@ -704,6 +704,20 @@ class LocalContinuationTest(unittest.TestCase):
         self.assertEqual(result["writerEnvironment"]["NEW_PROJECT_FENCING_TOKEN"], str(after["fencingToken"]))
         self.assertEqual(runtime.continue_local_lease(self.case.checkout, self.request_path, self.actor,
                                                     self.session, recover=False, renew=True), result)
+
+    def test_renewal_request_inside_repository_points_to_external_placement(self):
+        before = self.expire_claimed()
+        self.renewal_request(before)
+        inside = self.case.checkout / ".subactor" / "renewal.json"
+        inside.parent.mkdir(parents=True, exist_ok=True)
+        inside.write_bytes(self.request_path.read_bytes())
+        with self.assertRaises(PermissionError) as raised:
+            runtime.continue_local_lease(
+                self.case.checkout, inside, self.actor, self.session,
+                recover=False, renew=True)
+        message = str(raised.exception)
+        self.assertIn("outside the repository", message)
+        self.assertIn("idle-takeover-requests", message)
 
     def test_renewal_refuses_another_owner_a_live_lease_and_a_stale_cas(self):
         before = self.expire_claimed()
