@@ -1,0 +1,16 @@
+{
+  "$schema": "./delivery-cycle.schema.json",
+  "schema": "new-project.delivery-cycle/v1",
+  "targetSeconds": 300,
+  "verificationContext": "onedev/local-verify",
+  "stageBudgets": {
+    "rework": 0,
+    "admission": 60,
+    "verification": 180,
+    "publication": 60
+  },
+  "testBudget": {
+    "seconds": 150,
+    "enforcement": "report"
+  }
+}

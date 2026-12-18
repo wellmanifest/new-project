@@ -18,6 +18,8 @@
 
 - [Hidden repository-local worktree adoption](information/hidden-worktree-adoption.md) — Worktrees v5 pin, installer and inventory behavior.
 
+- [Five minute pull request delivery cycle](information/delivery-cycle.md) — stage budgets, weekly baseline, CI test budget and when to reduce tests with testless.
+
 - [Local OneDev and independent Validator publication](information/local-ci-publication.md) — transport selection, migration equivalence and fleet evidence.
 
 - [Agent host activation](information/agent-host-activation.md) — local checks, preserved instructions and enforcement limits.

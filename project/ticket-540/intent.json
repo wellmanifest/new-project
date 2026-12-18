@@ -1,0 +1,91 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-540",
+  "summary": "Set a five minute delivery cycle budget with stage metrics and test reduction rules",
+  "workstream": "governance",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-540/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "governance/delivery-cycle.json",
+    "governance/delivery-cycle.schema.json",
+    "docs/information/delivery-cycle.md",
+    "docs/README.md",
+    "tests/delivery-cycle.test.sh",
+    "tests/adoption-reusable-plan.test.sh",
+    ".github/workflows/ci.yml"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "57702deedb7e376cd74a00ed39b462f4c8e1f9c4",
+    "targetBranch": "main",
+    "outcome": "Set a five minute delivery cycle budget with stage metrics and test reduction rules",
+    "nonGoals": [
+      "No change to required checks, merge authority or the OneDev and Validator deployments.",
+      "No test is removed."
+    ],
+    "complexity": "XS",
+    "estimatedMinutes": 10,
+    "budgets": {
+      "maxImplementationFiles": 30,
+      "maxAffectedComponents": 3,
+      "maxPublicInterfaceChanges": 3,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Keep the budget as one hub JSON policy with a schema; wellman reads and measures it. Run the three independent files of the slowest adoption test side by side.",
+      "components": [
+        {
+          "name": "governance",
+          "paths": [
+            "governance/delivery-cycle.json",
+            "governance/delivery-cycle.schema.json",
+            "docs/information/delivery-cycle.md",
+            "docs/README.md",
+            "tests/delivery-cycle.test.sh",
+            "tests/adoption-reusable-plan.test.sh",
+            ".github/workflows/ci.yml"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Restore accepted base 57702deedb7e376cd74a00ed39b462f4c8e1f9c4; revert pull request if verification fails."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "bash tests/delivery-cycle.test.sh"
+        ],
+        "evidence": "The policy matches the schema and the documented stage budgets; four invalid policies are refused."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "bash tests/adoption-reusable-plan.test.sh"
+        ],
+        "evidence": "The same 90 tests pass; 146 s in sequence and 31 s side by side on the same host."
+      }
+    ]
+  }
+}
