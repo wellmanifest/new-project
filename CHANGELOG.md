@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## [0.20.177] - 2026-12-18
+
+- The managed governance workflow enables the pip cache only when the repository has `requirements.txt` or `pyproject.toml`, so repositories without Python dependency files no longer fail at "Set up Python" before the gate starts. [ticket-537]
+- `work_start_check.py` and `new-ticket.sh` select the hub registry when a repository carries both the hub and the baseline manifest, so the standard's own repository can allocate tickets again. [ticket-536]
+- Adopt the WellManifest baseline files in the standard's own repository and update the local CI publication metadata to v7. [ticket-517, ticket-535]
+
 ## [0.20.176] - 2026-12-14
 
 - Admit a single-root initial empty-remote `seed-baseline` push in `.githooks/pre-push` (`remote_sha == 0000...`, verified `.subactor/receipts/seed-baseline.json`, zero product paths) while refusing every other direct target push with `GOV-PUSH-001`. [ticket-533]
