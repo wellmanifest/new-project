@@ -86,6 +86,15 @@ jobs:
         "Governance workflow must still produce required checks"
     )
 
+def test_governance_template_caches_pip_only_with_dependency_files():
+    """setup-python fails before the gate when caching is on and no such file exists (#775)."""
+    text = (REPO_ROOT / "template/files/new-project-governance.workflow.yml").read_text(encoding="utf-8")
+    cache = [line.strip() for line in text.splitlines() if line.strip().startswith("cache:")]
+    assert cache == [
+        "cache: ${{ hashFiles('**/requirements.txt', '**/pyproject.toml') && 'pip' || '' }}"
+    ]
+
+
 def test_closed_pr_preserves_branches_without_write_api_calls():
     """Execute the distributed script: event shape must never authorize deletion."""
     node = shutil.which("node")
