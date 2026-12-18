@@ -1,0 +1,92 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-536",
+  "summary": "Restore hub work-start beside the baseline manifest",
+  "workstream": "governance",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P1",
+    "origin": "regression"
+  },
+  "allowedPaths": [
+    "project/ticket-536/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "scripts/work_start_check.py",
+    "project/new-ticket.sh",
+    "tests/work_start_test.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "4e12d887b881f2589b0fac0778dbcc930739d5f0",
+    "targetBranch": "main",
+    "outcome": "Work-start and the allocator select the hub registry again when the hub also carries its committed baseline registration (#777).",
+    "nonGoals": [
+      "No change to admission, scope ownership, WIP, lease or publication rules.",
+      "No change to idle takeover or owner handoff manifest lookup.",
+      "No accepted-commit scope recheck after a remote refresh (#778)."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 30,
+    "budgets": {
+      "maxImplementationFiles": 30,
+      "maxAffectedComponents": 3,
+      "maxPublicInterfaceChanges": 3,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "One read-only resolver picks the registry. It prefers the hub registry only for the canonical origin, the exact committed baseline registration and symlink-free unchanged files; every other dual-manifest state is an error.",
+      "components": [
+        {
+          "name": "governance",
+          "paths": [
+            "scripts/work_start_check.py",
+            "project/new-ticket.sh",
+            "tests/work_start_test.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the pull request; allocation in the hub is then blocked again until .governance/manifest.json is removed."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python3 tests/work_start_test.py"
+        ],
+        "evidence": "The committed hub pair resolves to the hub registry and returns NEW_TICKET_CANDIDATE."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "python3 tests/work_start_test.py"
+        ],
+        "evidence": "Foreign origin, changed bytes, symlinks, an adopter base and inexact registrations are refused."
+      },
+      {
+        "criterion": "AC-03",
+        "commands": [
+          "python3 tests/work_start_test.py",
+          "bash tests/ticket-allocation-worktree.test.sh"
+        ],
+        "evidence": "The allocator resolves through the same function and creates no ticket while resolving."
+      }
+    ]
+  }
+}

@@ -108,6 +108,85 @@ class WorkStartTest(unittest.TestCase):
                                "--root", str(self.root), "--workstream", "api", *args],
                               capture_output=True, text=True)
 
+    def install_hub_manifests(self, origin="git@github.com:wellmanifest/new-project.git"):
+        (self.root / "governance").mkdir()
+        hub = {**self.manifest, "standard": {"id": "wellmanifest/new-project"}}
+        (self.root / "governance/manifest.hub.json").write_text(json.dumps(hub))
+        (self.root / ".governance/manifest.json").write_text(json.dumps({
+            "schema": "wellmanifest.manifest/v1",
+            "standard": {"id": "profile:baseline", "version": "0.24.0"},
+        }))
+        self.git(self.root, "remote", "add", "origin", origin)
+        self.git(self.root, "add", ".")
+        self.git(self.root, "commit", "-m", "committed hub manifests")
+        return hub
+
+    def test_committed_hub_manifest_wins_over_its_baseline_projection(self):
+        hub = self.install_hub_manifests()
+        self.assertEqual(start.selected_manifest(self.root),
+                         (Path("governance/manifest.hub.json"), hub))
+        self.assertEqual(self.report()["route"], "NEW_TICKET_CANDIDATE")
+
+    def test_adopter_cannot_select_a_hub_manifest_by_copying_its_files(self):
+        self.install_hub_manifests("https://github.com/example/adopter.git")
+        with self.assertRaisesRegex(start.ObservationError, "Ambiguous"):
+            start.manifest_at(self.root)
+
+    def test_hub_manifest_override_requires_the_exact_baseline_registration(self):
+        self.install_hub_manifests()
+        path = self.root / ".governance/manifest.json"
+        for standard in ({"id": "profile:baseline"},
+                         {"id": "profile:baseline", "version": "latest"},
+                         {"id": "profile:baseline", "version": "0.24.0", "extra": True},
+                         {"id": "profile:other", "version": "0.24.0"}):
+            with self.subTest(standard=standard):
+                path.write_text(json.dumps({"schema": "wellmanifest.manifest/v1", "standard": standard}))
+                self.git(self.root, "commit", "-am", "registration variant")
+                with self.assertRaisesRegex(start.ObservationError, "Ambiguous"):
+                    start.manifest_at(self.root)
+
+    def test_hub_manifest_override_refuses_dirty_manifest_bytes(self):
+        self.install_hub_manifests()
+        path = self.root / "governance/manifest.hub.json"
+        path.write_text(path.read_text() + "\n")
+        with self.assertRaisesRegex(start.ObservationError, "committed snapshot"):
+            start.manifest_at(self.root)
+
+    def test_hub_manifest_override_refuses_ambiguous_adopter_base(self):
+        self.install_hub_manifests()
+        path = self.root / ".governance/manifest.base.json"
+        path.write_text(json.dumps(self.manifest))
+        with self.assertRaisesRegex(start.ObservationError, "Ambiguous"):
+            start.manifest_at(self.root)
+
+    @unittest.skipIf(sys.platform == "win32", "fixture needs symlink support")
+    def test_hub_manifest_override_refuses_symlinked_hub_input(self):
+        self.install_hub_manifests()
+        path = self.root / "governance/manifest.hub.json"
+        alias = path.with_suffix(".copy.json")
+        alias.write_bytes(path.read_bytes())
+        path.unlink()
+        path.symlink_to(alias.name)
+        with self.assertRaisesRegex(start.ObservationError, "Symlinked"):
+            start.manifest_at(self.root)
+
+    def test_allocator_selects_hub_without_allocating(self):
+        self.install_hub_manifests()
+        code = (ROOT / "project/new-ticket.sh").read_text()
+        start_at = code.index("governance_manifest() {")
+        end_at = code.index("\n}\n", start_at) + len("\n}\n")
+        scripts = self.root / "scripts"
+        scripts.mkdir()
+        (scripts / "work_start_check.py").write_bytes(Path(start.__file__).read_bytes())
+        for name in ("ticket_activity.py", "ticket_input.py", "worktree_overlap_check.py"):
+            (scripts / name).write_bytes((ROOT / "scripts" / name).read_bytes())
+        result = subprocess.run(
+            ["bash"], cwd=self.root, input=code[start_at:end_at] + "governance_manifest\n",
+            capture_output=True, text=True, check=True,
+        )
+        self.assertEqual(result.stdout.strip(), "governance/manifest.hub.json")
+        self.assertFalse(any((self.root / "project").glob("ticket-*")))
+
     def test_clean_primary_is_candidate_not_authority(self):
         self.assertEqual(self.report()["route"], "NEW_TICKET_CANDIDATE")
 
