@@ -66,6 +66,11 @@ Tests are therefore the main cause in a few repositories, not in the fleet. The
 slowest gates by median run time were `wellmanifest/new-project` (10.3 min),
 `subactor/coding-agent` (6.3 min) and `semcod/planfile` (5.0 min).
 
+The Validator already wakes on the CI result. On the day of the baseline it
+used one worker in 75 of 78 wakeups, because the mean host load was 38 and the
+second worker is allowed only below 24. One wakeup run took 68 s at p50 and
+133 s at p90, so green pull requests waited for each other.
+
 The GitHub search API returns at most 1000 results per organization; no
 organization reached that number. The job records cover one host.
 
@@ -79,7 +84,7 @@ The stages follow each other and add up to the total time.
 | `rework` | opened | last commit, plus repeated runs | 0 s | Run the repository gate on the merge with the current base before opening |
 | `admission` | last commit | first status | 60 s | Check the coordinator poll interval, API budget and paused admission |
 | `verification` | start of the passing run | green status | 180 s | Reduce or parallelize the tests |
-| `publication` | green status | merge | 60 s | Wake the Validator on the green status |
+| `publication` | green status | merge | 60 s | Check how many workers the Validator wakeup used, and the host load |
 
 A merge without a green status is reported as `unverified`, not as fast.
 
@@ -135,8 +140,8 @@ smaller fixture instead.
 
 1. `subactor/onedev-agent`: run the `tests/*.test.sh` files of this repository in
    parallel. The runner starts them one after another, which takes 12 to 24 min.
-2. `subactor/validator-agent`: start publication on the green status. The sweep
-   starts every 2 min and reads 453 repositories in 1 to 2 min.
+2. Host load: move background audits and analysis off the host that verifies and
+   publishes, or run them at night. The load also lengthens every test run.
 3. `subactor/coding-agent` and `semcod/planfile`: run testless and open reviewed
    tickets for the duplicates it proves.
 4. Publish a Wellman release with `wellman delivery`, then run it on a schedule.
