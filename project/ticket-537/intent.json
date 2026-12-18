@@ -1,0 +1,88 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-537",
+  "summary": "Skip the pip cache in repositories without Python dependency files",
+  "workstream": "governance",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P1",
+    "origin": "regression"
+  },
+  "allowedPaths": [
+    "project/ticket-537/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "template/files/new-project-governance.workflow.yml",
+    "tests/branch_hygiene_template_test.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "f835437e9fbeed83e17af21380f16dbeda49e98a",
+    "targetBranch": "main",
+    "outcome": "The distributed governance workflow runs in repositories without Python dependency files (#775).",
+    "nonGoals": [
+      "No change to other steps, action pins or required checks.",
+      "No adoption of the new revision in other repositories."
+    ],
+    "complexity": "XS",
+    "estimatedMinutes": 10,
+    "budgets": {
+      "maxImplementationFiles": 30,
+      "maxAffectedComponents": 3,
+      "maxPublicInterfaceChanges": 3,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Enable the pip cache only when hashFiles finds requirements.txt or pyproject.toml, the same default patterns that setup-python uses.",
+      "components": [
+        {
+          "name": "governance",
+          "paths": [
+            "template/files/new-project-governance.workflow.yml",
+            "tests/branch_hygiene_template_test.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Restore accepted base f835437e9fbeed83e17af21380f16dbeda49e98a; revert pull request if verification fails."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python3 -m pytest -q tests/branch_hygiene_template_test.py"
+        ],
+        "evidence": "hashFiles returns an empty string without a match, so the cache input is empty."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "python3 -m pytest -q tests/branch_hygiene_template_test.py"
+        ],
+        "evidence": "hashFiles returns a digest for either file, so the cache input is pip."
+      },
+      {
+        "criterion": "AC-03",
+        "commands": [
+          "python3 -m pytest -q tests/branch_hygiene_template_test.py"
+        ],
+        "evidence": "The regression test compares the exact condition in the template."
+      }
+    ]
+  }
+}
