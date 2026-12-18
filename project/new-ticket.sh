@@ -300,6 +300,11 @@ fi
 
 governance_manifest() {
   local candidate
+  if [[ ( -e .governance/manifest.json || -L .governance/manifest.json ) \
+     && ( -e governance/manifest.hub.json || -L governance/manifest.hub.json ) ]]; then
+    python3 scripts/work_start_check.py --root . --resolve-manifest
+    return $?
+  fi
   for candidate in .governance/manifest.json .governance/manifest.base.json governance/manifest.hub.json; do
     if [[ -f "$candidate" ]]; then
       printf '%s' "$candidate"

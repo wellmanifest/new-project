@@ -183,16 +183,75 @@ def _historical_inactive_logs(root, ticket_dir, key, status, dirty_paths, target
     return committed is not None and readme.read_bytes() == committed.encode("utf-8", "surrogateescape")
 
 
-def manifest_at(root):
-    for rel in (".governance/manifest.json", ".governance/manifest.base.json",
-                "governance/manifest.hub.json"):
-        path = root / rel
-        if path.exists():
-            manifest = read_json(path)
-            if manifest.get("schema") != "new-project.governance/v2":
+def selected_manifest(root):
+    """Pick the one governance registry; the hub may also carry its baseline registration.
+
+    Only the canonical hub, with both files committed and unchanged, resolves the
+    pair to its own registry. Every other combination stays an error.
+    """
+    projection = Path(".governance/manifest.json")
+    adopter_base = Path(".governance/manifest.base.json")
+    hub = Path("governance/manifest.hub.json")
+    def present(rel):
+        return (root / rel).exists() or (root / rel).is_symlink()
+
+    if present(projection) and present(hub):
+        baseline = read_json(root / projection)
+        standard = baseline.get("standard") if isinstance(baseline, dict) else None
+        origin = git(root, "config", "--local", "--get-all", "remote.origin.url", optional=True)
+        allowed_origins = {
+            f"{prefix}wellmanifest/new-project{suffix}"
+            for prefix in ("https://github.com/", "git@github.com:", "ssh://git@github.com/")
+            for suffix in ("", ".git")
+        }
+        if (
+            not isinstance(baseline, dict)
+            or set(baseline) != {"schema", "standard"}
+            or baseline["schema"] != "wellmanifest.manifest/v1"
+            or not isinstance(standard, dict)
+            or set(standard) != {"id", "version"}
+            or standard["id"] != "profile:baseline"
+            or not isinstance(standard["version"], str)
+            or not WELLMAN_SCAFFOLD_VERSION_RE.fullmatch(standard["version"])
+            or present(adopter_base)
+            or origin is None or origin.strip() not in allowed_origins
+        ):
+            raise ObservationError("Ambiguous hub and adopter manifests")
+        snapshots = {}
+        for rel in (projection, hub):
+            path = root / rel
+            if path.is_symlink() or path.parent.is_symlink():
+                raise ObservationError("Symlinked hub manifest input")
+            committed = git(root, "show", f"HEAD:{rel.as_posix()}", optional=True)
+            if committed is None or committed != path.read_bytes().decode("utf-8"):
+                raise ObservationError("Hub manifests differ from the committed snapshot")
+            snapshots[rel] = committed
+        try:
+            if json.loads(snapshots[projection]) != baseline:
+                raise ObservationError("Hub projection changed during resolution")
+            manifest = json.loads(snapshots[hub])
+        except json.JSONDecodeError as error:
+            raise ObservationError("Invalid committed hub manifest") from error
+        standard = manifest.get("standard") if isinstance(manifest, dict) else None
+        if (
+            not isinstance(manifest, dict)
+            or manifest.get("schema") != "new-project.governance/v2"
+            or not isinstance(standard, dict)
+            or standard.get("id") != "wellmanifest/new-project"
+        ):
+            raise ObservationError("Unexpected governance hub identity")
+        return hub, manifest
+    for rel in (projection, adopter_base, hub):
+        if present(rel):
+            manifest = read_json(root / rel)
+            if not isinstance(manifest, dict) or manifest.get("schema") != "new-project.governance/v2":
                 raise ObservationError("Unsupported governance manifest")
-            return manifest
+            return rel, manifest
     raise ObservationError("Governance manifest missing")
+
+
+def manifest_at(root):
+    return selected_manifest(root)[1]
 
 
 def standard_adoption_plan_present(root: Path) -> bool:
@@ -1730,7 +1789,9 @@ def refresh_autonomy_board(root):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path.cwd())
-    parser.add_argument("--workstream", required=True)
+    parser.add_argument("--workstream")
+    parser.add_argument("--resolve-manifest", action="store_true",
+                        help="Resolve the managed manifest path without admission or allocation")
     parser.add_argument("--ticket")
     parser.add_argument("--path", action="append", default=[])
     parser.add_argument("--allocation-check", action="store_true")
@@ -1747,6 +1808,17 @@ def main(argv=None):
                         help="With --ticket: dirtyDigest of the selected checkout from this session's previous observation; "
                              "a mismatch blocks reuse (clone-local CAS, not a lease).")
     args = parser.parse_args(argv)
+    if args.resolve_manifest:
+        if args.workstream or args.ticket or args.path or args.allocation_check:
+            parser.error("--resolve-manifest only resolves a manifest path")
+        try:
+            path, _manifest = selected_manifest(args.root)
+        except (ObservationError, OSError, UnicodeError):
+            return 3
+        print(path.as_posix())
+        return 0
+    if not args.workstream:
+        parser.error("--workstream is required")
     if args.expect_dirty_digest is not None and (
             not args.ticket or not re.fullmatch(r"[0-9a-f]{64}", args.expect_dirty_digest)):
         parser.error("--expect-dirty-digest requires --ticket and a lowercase SHA-256 digest")
