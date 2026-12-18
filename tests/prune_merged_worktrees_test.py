@@ -584,3 +584,118 @@ def test_nested_entries_follow_their_runtime_root(tmp_path):
                 ".subactor/manifest.json", ".env", "secrets/.ruff_cache/x", ".ruff_cache/../.env",
                 "pkg/.planfile/state.json"):
         assert not is_safe_ignored_runtime_path(tmp_path, rel), rel
+
+
+def _squash_merged_receipt_fixture(tmp_path, *, with_receipt=True, receipt_head=None, receipt_terminal=None):
+    """Repo with a squash-merged ticket worktree and an optional terminal receipt."""
+    import json
+    from scripts import ticket_activity as activity
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "main")
+    for key, value in {
+        "user.name": "Disposable Fixture",
+        "user.email": "fixture@example.invalid",
+        "commit.gpgsign": "false",
+        "core.hooksPath": str(repo / ".no-hooks"),
+    }.items():
+        _git(repo, "config", key, value)
+    (repo / "README").write_text("initial\n")
+    _git(repo, "add", "README")
+    _git(repo, "commit", "-qm", "initial fixture")
+
+    branch = "ticket/001-squash"
+    wt = repo / ".worktrees" / "ticket-001--squash"
+    wt.parent.mkdir(parents=True, exist_ok=True)
+    _git(repo, "worktree", "add", "-b", branch, str(wt))
+    (wt / "delivered.txt").write_text("squashed fixture\n")
+    _git(wt, "add", "delivered.txt")
+    _git(wt, "commit", "-qm", "squashed feature")
+    head = _git(wt, "rev-parse", "HEAD")
+
+    _git(repo, "merge", "--squash", branch)
+    _git(repo, "commit", "-qm", "ticket-001: squashed feature (#1)")
+    terminal = _git(repo, "rev-parse", "HEAD")
+    assert not is_ancestor(repo, head, terminal)
+
+    if with_receipt:
+        (repo / "governance").mkdir()
+        (repo / "governance" / "ticket-activity.json").write_text(json.dumps({
+            "$schema": "./ticket-activity.schema.json",
+            "schema": "new-project.ticket-activity/v1",
+            "registry": {
+                "location": "git-common-dir",
+                "path": "new-project/terminal-receipts.json",
+                "missingPolicy": "status-projection",
+            },
+            "terminalOutcomes": {
+                "merged": {
+                    "verification": "git-ancestry-or-rewritten-patch-series",
+                    "releasesReservation": True,
+                },
+            },
+            "unsupportedOutcomePolicy": "remain-active",
+        }))
+        registry = repo / ".git" / "new-project" / "terminal-receipts.json"
+        registry.parent.mkdir(parents=True, exist_ok=True)
+        registry.write_text(json.dumps({
+            "schema": "new-project.terminal-receipt-registry/v1",
+            "repositoryRef": activity.repository_ref(repo),
+            "receipts": [{
+                "receiptRef": "receipt:github-pr:example/repo:1",
+                "ticket": "ticket-001",
+                "outcome": "merged",
+                "headSha": receipt_head or head,
+                "terminalSha": receipt_terminal or terminal,
+                "targetBranch": "main",
+                "occurredAt": "2026-12-18T18:00:00Z",
+            }],
+        }))
+    return repo, wt, branch, head, terminal
+
+
+def test_squash_merged_worktree_with_verified_terminal_receipt_prunes(tmp_path):
+    repo, wt, branch, _, _ = _squash_merged_receipt_fixture(tmp_path)
+
+    dry = prune_merged_worktrees(repo, dry_run=True)
+    assert [entry["path"] for entry in dry["pruned"]] == [str(wt)]
+
+    report = prune_merged_worktrees(repo)
+    assert [entry["action"] for entry in report["pruned"]] == ["removed"]
+    assert not wt.exists()
+    assert subprocess.run(
+        ["git", "-C", str(repo), "show-ref", "--verify", "--quiet", f"refs/heads/{branch}"],
+        check=False,
+    ).returncode != 0
+
+
+def test_squash_merged_worktree_without_receipt_is_preserved(tmp_path):
+    repo, wt, branch, _, _ = _squash_merged_receipt_fixture(tmp_path, with_receipt=False)
+    report = prune_merged_worktrees(repo)
+    assert report["pruned"] == []
+    assert any(
+        item.get("branch") == branch and item["reason"].startswith("not merged into")
+        for item in report["skipped"]
+    )
+    assert wt.exists()
+
+
+def test_terminal_receipt_for_another_head_does_not_prune_squash_merge(tmp_path):
+    repo, wt, _, _, _ = _squash_merged_receipt_fixture(tmp_path, receipt_head="0" * 40)
+    report = prune_merged_worktrees(repo)
+    assert report["pruned"] == []
+    assert wt.exists()
+
+
+def test_terminal_receipt_outside_target_does_not_prune_squash_merge(tmp_path):
+    import json
+    repo, wt, _, head, _ = _squash_merged_receipt_fixture(tmp_path, receipt_terminal=None)
+    registry = repo / ".git" / "new-project" / "terminal-receipts.json"
+    payload = json.loads(registry.read_text())
+    payload["receipts"][0]["terminalSha"] = head
+    registry.write_text(json.dumps(payload))
+    report = prune_merged_worktrees(repo)
+    assert report["pruned"] == []
+    assert wt.exists()
+
