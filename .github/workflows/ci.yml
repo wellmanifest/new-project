@@ -138,6 +138,8 @@ jobs:
         run: bash tests/decision-record.test.sh
       - name: Test local OneDev and Validator publication scope
         run: bash tests/local-ci-publication.test.sh
+      - name: Test the delivery cycle budget
+        run: bash tests/delivery-cycle.test.sh
       - name: Test reuse-first work admission
         run: python3 tests/work_start_test.py
       - name: Test actionable intent delivery messages
