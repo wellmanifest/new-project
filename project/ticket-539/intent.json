@@ -1,0 +1,82 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-539",
+  "summary": "Prune worktrees of squash-merged tickets proven by a terminal receipt",
+  "workstream": "governance",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P1",
+    "origin": "regression"
+  },
+  "allowedPaths": [
+    "project/ticket-539/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "scripts/prune_merged_worktrees.py",
+    "tests/prune_merged_worktrees_test.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "979fd2f77478cdd85b0880671ec61baba47de52f",
+    "targetBranch": "main",
+    "outcome": "Prune worktrees of squash-merged tickets proven by a terminal receipt",
+    "nonGoals": [
+      "No change to the ancestry requirement for worktrees without a verified terminal receipt.",
+      "No adoption of the new revision in other repositories."
+    ],
+    "complexity": "XS",
+    "estimatedMinutes": 10,
+    "budgets": {
+      "maxImplementationFiles": 30,
+      "maxAffectedComponents": 3,
+      "maxPublicInterfaceChanges": 3,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Bounded delivery scaffold for ticket-539 (governance); refine before implementation if scope expands.",
+      "components": [
+        {
+          "name": "governance",
+          "paths": [
+            "scripts/prune_merged_worktrees.py",
+            "tests/prune_merged_worktrees_test.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Restore accepted base 979fd2f77478cdd85b0880671ec61baba47de52f; revert pull request if verification fails."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python3 -m pytest -q tests/prune_merged_worktrees_test.py",
+          "./project/governance-check.sh --actor agent --base origin/main --head HEAD"
+        ],
+        "evidence": "20 passed, including test_squash_merged_worktree_with_verified_terminal_receipt_prunes; GOV-PASS on the ticket commit."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "python3 -m pytest -q tests/prune_merged_worktrees_test.py"
+        ],
+        "evidence": "The without-receipt, another-head and outside-target cases keep the worktree."
+      }
+    ]
+  }
+}
