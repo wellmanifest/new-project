@@ -1,0 +1,76 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-545",
+  "summary": "Run each hosted test once and share its fixture",
+  "workstream": "governance",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-545/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    ".github/workflows/ci.yml",
+    "tests/run_parallel_test.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "26a255cd8c438f31dfb0b976a856b9d3c68739c1",
+    "targetBranch": "main",
+    "outcome": "No hosted test class runs twice",
+    "nonGoals": [
+      "No second hosted job: the ruleset, the Validator registry and this repository must then change together.",
+      "No test is removed."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 20,
+    "budgets": {
+      "maxImplementationFiles": 2,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 1,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Run each bootstrap test class from exactly one command and keep one required job.",
+      "components": [
+        {
+          "name": "hosted-test-workflow",
+          "paths": [
+            ".github/workflows/ci.yml",
+            "tests/run_parallel_test.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [
+        ".github/workflows/ci.yml"
+      ],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the commit."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python3 tests/run_parallel_test.py"
+        ],
+        "evidence": "Each bootstrap class runs once."
+      }
+    ]
+  }
+}
