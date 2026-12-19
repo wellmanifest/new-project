@@ -55,20 +55,13 @@ class CIRangeTest(unittest.TestCase):
         self.write_json(".governance/manifest.json", manifest)
         for name in ("stack-profiles.json", "work-classification.dsl.json", "standard-packs.json", "required-checks.json"):
             shutil.copy2(ROOT / "governance" / name, self.root / ".governance" / name)
-        self.write(".github/workflows/ci.yml", """name: fixture
-on: push
-jobs:
-  test:
-    name: test
-    runs-on: ubuntu-latest
-    steps:
-      - run: 'true'
-  windows:
-    name: windows-governance
-    runs-on: windows-latest
-    steps:
-      - run: 'true'
-""")
+        # The declaration is copied from this repository, so publish its hosted jobs.
+        checks = json.loads((ROOT / "governance/required-checks.json").read_text())
+        external = {check["name"] for check in checks["externalChecks"]}
+        jobs = "".join(f"  job-{number}:\n    name: {name}\n    runs-on: ubuntu-latest\n"
+                       "    steps:\n      - run: 'true'\n"
+                       for number, name in enumerate(checks["requiredCheckNames"]) if name not in external)
+        self.write(".github/workflows/ci.yml", "name: fixture\non: push\njobs:\n" + jobs)
         shutil.copy2(ROOT / "governance/standard-adoption.default.json", self.root / ".governance/standard-adoption.json")
         self.write("policy.txt", "Pinned policy\n")
         self.write_json(".governance/manifest.lock.json", {
