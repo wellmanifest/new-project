@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """The parallel runner reports every failure and really overlaps commands."""
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -49,6 +50,21 @@ class RunParallelTest(unittest.TestCase):
     def test_empty_and_duplicate_lists_are_refused(self):
         self.assertEqual(run("# nothing\n").returncode, 2)
         self.assertEqual(run("true\ntrue\n").returncode, 2)
+
+
+class HostedSuiteListTest(unittest.TestCase):
+    def test_every_bootstrap_test_class_runs_exactly_once(self):
+        tests = RUNNER.parent
+        name = "scaffold_bootstrap_test"
+        declared = re.findall(r"^class (\w+)\(", (tests / f"{name}.py").read_text(), re.M)
+        commands = [(tests.parent / ".github/workflows/ci.yml").read_text(),
+                    (tests / "adoption-fresh-bootstrap.test.sh").read_text()]
+        started = [word for text in commands
+                   for line in re.findall(rf"^.*tests/{name}\.py\"?(.*)$", text, re.M)
+                   for word in line.split() or ["<whole file>"]]
+        started += re.findall(r"= bootstrap_module\.(\w+)", (tests / "work_start_test.py").read_text())
+        self.assertGreater(len(declared), 1)
+        self.assertEqual(sorted(started), sorted(declared))
 
 
 if __name__ == "__main__":

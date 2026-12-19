@@ -1,0 +1,80 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-545",
+  "summary": "Run each hosted test once and share its fixture",
+  "workstream": "governance",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-545/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    ".github/workflows/ci.yml",
+    "governance/required-checks.json",
+    "tests/run_parallel_test.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "26a255cd8c438f31dfb0b976a856b9d3c68739c1",
+    "targetBranch": "main",
+    "outcome": "Hosted tests run on two machines and no test class runs twice",
+    "nonGoals": [
+      "No change to the repository ruleset or the Validator registry.",
+      "No test is removed."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 20,
+    "budgets": {
+      "maxImplementationFiles": 3,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 2,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Shell suites move to a second hosted job. The required onedev/local-verify check runs the same shell suites, so none is unenforced before the ruleset lists the new job.",
+      "components": [
+        {
+          "name": "hosted-test-workflow",
+          "paths": [
+            ".github/workflows/ci.yml",
+            "governance/required-checks.json",
+            "tests/run_parallel_test.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [
+        ".github/workflows/ci.yml",
+        "governance/required-checks.json"
+      ],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the commit."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python3 tests/run_parallel_test.py",
+          "bash tests/required-checks.test.sh"
+        ],
+        "evidence": "Each bootstrap class runs once and the declared checks match the jobs."
+      }
+    ]
+  }
+}

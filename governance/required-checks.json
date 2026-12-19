@@ -5,6 +5,7 @@
   "workflowFile": ".github/workflows/ci.yml",
   "requiredCheckNames": [
     "onedev/local-verify",
+    "shell-suites",
     "test",
     "windows-governance"
   ],
