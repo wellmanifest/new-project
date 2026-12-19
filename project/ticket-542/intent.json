@@ -37,7 +37,7 @@
     "budgets": {
       "maxImplementationFiles": 4,
       "maxAffectedComponents": 1,
-      "maxPublicInterfaceChanges": 0,
+      "maxPublicInterfaceChanges": 1,
       "maxRuntimeDependencies": 0
     },
     "architecture": {
@@ -55,7 +55,9 @@
         }
       ],
       "responsibilityChanges": false,
-      "interfaceChanges": [],
+      "interfaceChanges": [
+        "ci.yml: the test job passes the delivery-cycle policy to the suite runner; job names are unchanged."
+      ],
       "dataChanges": [],
       "ui": {
         "impact": "none",
