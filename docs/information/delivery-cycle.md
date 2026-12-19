@@ -3,15 +3,15 @@
   "schema": "wellmanifest.docs/document/v1",
   "id": "delivery-cycle",
   "kind": "information",
-  "version": 1,
+  "version": 2,
   "title": "Five minute pull request delivery cycle",
   "status": "proposed",
   "owner": "wellmanifest/new-project",
   "scope": "repository",
   "created": "2026-12-18",
-  "updated": "2026-12-18",
+  "updated": "2026-12-19",
   "review_after": "2027-01-18",
-  "source_revision": "57702deedb7e376cd74a00ed39b462f4c8e1f9c4",
+  "source_revision": "2bc2363158980d2817cc143857cdb827905ac149",
   "affected_repositories": ["wellmanifest/new-project"],
   "evidence": ["repo://wellmanifest/new-project/governance/delivery-cycle.json", "repo://wellmanifest/new-project/governance/delivery-cycle.schema.json", "repo://wellmanifest/new-project/tests/delivery-cycle.test.sh"]
 }
@@ -66,10 +66,11 @@ Tests are therefore the main cause in a few repositories, not in the fleet. The
 slowest gates by median run time were `wellmanifest/new-project` (10.3 min),
 `subactor/coding-agent` (6.3 min) and `semcod/planfile` (5.0 min).
 
-The Validator already wakes on the CI result. On the day of the baseline it
-used one worker in 75 of 78 wakeups, because the mean host load was 38 and the
-second worker is allowed only below 24. One wakeup run took 68 s at p50 and
-133 s at p90, so green pull requests waited for each other.
+The Validator already wakes on the CI result, and one wakeup run took 68 s at
+p50 and 133 s at p90. Version 1 of this document said that high host load kept
+it on one worker, so that green pull requests waited for each other. That was
+wrong: 85 of 93 wakeups from 2026-12-16 to 2026-12-19 were for one repository
+and need one worker. Load could matter only in the other 8.
 
 The GitHub search API returns at most 1000 results per organization; no
 organization reached that number. The job records cover one host.
@@ -84,7 +85,7 @@ The stages follow each other and add up to the total time.
 | `rework` | opened | last commit, plus repeated runs | 0 s | Run the repository gate on the merge with the current base before opening |
 | `admission` | last commit | first status | 60 s | Check the coordinator poll interval, API budget and paused admission |
 | `verification` | start of the passing run | green status | 180 s | Reduce or parallelize the tests |
-| `publication` | green status | merge | 60 s | Check how many workers the Validator wakeup used, and the host load |
+| `publication` | green status | merge | 60 s | Check how long one Validator run takes and what it waits for |
 
 A merge without a green status is reported as `unverified`, not as fast.
 
@@ -139,9 +140,18 @@ smaller fixture instead.
 ## Next actions
 
 1. `subactor/onedev-agent`: run the `tests/*.test.sh` files of this repository in
-   parallel. The runner starts them one after another, which takes 12 to 24 min.
-2. Host load: move background audits and analysis off the host that verifies and
-   publishes, or run them at night. The load also lengthens every test run.
-3. `subactor/coding-agent` and `semcod/planfile`: run testless and open reviewed
-   tickets for the duplicates it proves.
-4. Publish a Wellman release with `wellman delivery`, then run it on a schedule.
+   parallel. The runner starts them one after another. A patch is in
+   [issue 1165](https://github.com/subactor/onedev-agent/issues/1165).
+2. `semcod/planfile`: run the hosted tests on all runner cores. Its pull requests
+   wait for the required hosted checks, not for OneDev.
+3. Shorten one Validator run, or find what it waits for.
+
+Done since version 1, each measured on one run:
+
+| Change | Before | After |
+| --- | --- | --- |
+| Hosted `test` job of this repository, four suites at a time | 859 s | 415 s |
+| OneDev tests of `subactor/coding-agent`, single tests spread over workers | 375 s on average | 176 s |
+
+`tests/run_parallel.py` compares the hosted suites with `testBudget` and prints
+a warning when they are over it.

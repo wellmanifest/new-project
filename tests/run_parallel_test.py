@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """The parallel runner reports every failure and really overlaps commands."""
+import json
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
 from pathlib import Path
@@ -32,6 +34,17 @@ class RunParallelTest(unittest.TestCase):
         result = run("\n".join(python(f"import time; time.sleep(1.5); print({n})") for n in range(4)), "-j", "4")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertLess(time.monotonic() - started, 5)
+
+    def test_time_budget_is_reported_and_enforced_only_on_request(self):
+        slow = python("import time; time.sleep(1.5)")
+        for seconds, enforcement, code, warned in ((1, "report", 0, True), (1, "enforce", 1, True),
+                                                   (50, "enforce", 0, False)):
+            with self.subTest(seconds=seconds, enforcement=enforcement), tempfile.NamedTemporaryFile("w") as policy:
+                json.dump({"testBudget": {"seconds": seconds, "enforcement": enforcement}}, policy)
+                policy.flush()
+                result = run(slow, "--policy", policy.name)
+                self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+                self.assertEqual("over the 1s budget" in result.stdout, warned)
 
     def test_empty_and_duplicate_lists_are_refused(self):
         self.assertEqual(run("# nothing\n").returncode, 2)

@@ -1,0 +1,85 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-542",
+  "summary": "Hold the hosted suites to a time budget",
+  "workstream": "governance",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-542/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "docs/information/delivery-cycle.md",
+    "tests/run_parallel.py",
+    "tests/run_parallel_test.py",
+    ".github/workflows/ci.yml"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "2bc2363158980d2817cc143857cdb827905ac149",
+    "targetBranch": "main",
+    "outcome": "The hosted suites report when they exceed the test time budget",
+    "nonGoals": [
+      "No test is removed.",
+      "The budget stays in report mode."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 20,
+    "budgets": {
+      "maxImplementationFiles": 4,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Read testBudget from the existing delivery-cycle policy in the parallel runner, so the job needs no Wellman install.",
+      "components": [
+        {
+          "name": "hosted-suites",
+          "paths": [
+            "docs/information/delivery-cycle.md",
+            "tests/run_parallel.py",
+            "tests/run_parallel_test.py",
+            ".github/workflows/ci.yml"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the commit."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python3 tests/run_parallel_test.py"
+        ],
+        "evidence": "Over budget warns in report mode and fails in enforce mode."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "bash tests/delivery-cycle.test.sh"
+        ],
+        "evidence": "The policy and document checks pass."
+      }
+    ]
+  }
+}

@@ -121,7 +121,8 @@ jobs:
       - name: Run the test suites in parallel
         run: |
           node --version
-          python3 tests/run_parallel.py --jobs 4 <<'SUITES'
+          python3 tests/run_parallel.py --jobs 4 --policy governance/delivery-cycle.json <<'SUITES'
+          python3 tests/scaffold_bootstrap_test.py
           bash tests/worktree-overlap.test.sh
           bash tests/governance-validator.test.sh
           python3 -B tests/bootstrap_packaging_scope_test.py
@@ -185,7 +186,6 @@ jobs:
           python3 tests/workstream_unowned_paths_test.py
           python3 tests/policy_dsl_adoption_test.py
           python3 tests/pytest_base_test.py
-          python3 tests/scaffold_bootstrap_test.py
           python3 tests/secret_detection_test.py
           python3 tests/ticket-recovery.test.py
           python3 tests/ticket-restoration.test.py
