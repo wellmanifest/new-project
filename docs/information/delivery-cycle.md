@@ -3,7 +3,7 @@
   "schema": "wellmanifest.docs/document/v1",
   "id": "delivery-cycle",
   "kind": "information",
-  "version": 3,
+  "version": 4,
   "title": "Five minute pull request delivery cycle",
   "status": "proposed",
   "owner": "wellmanifest/new-project",
@@ -11,7 +11,7 @@
   "created": "2026-12-18",
   "updated": "2026-12-19",
   "review_after": "2027-01-18",
-  "source_revision": "85c176755f635ab5d0c005fbc24114f298f3ee7d",
+  "source_revision": "492745bcf29403a7119d5cd885ff2c6b27a6dbb2",
   "affected_repositories": ["wellmanifest/new-project"],
   "evidence": ["repo://wellmanifest/new-project/governance/delivery-cycle.json", "repo://wellmanifest/new-project/governance/delivery-cycle.schema.json", "repo://wellmanifest/new-project/tests/delivery-cycle.test.sh"]
 }
@@ -139,9 +139,11 @@ smaller fixture instead.
 <!-- docs:section next_actions -->
 ## Next actions
 
-1. `subactor/onedev-agent`: run the `tests/*.test.sh` files of this repository in
-   parallel. The runner starts them one after another. A patch is in
-   [issue 1165](https://github.com/subactor/onedev-agent/issues/1165).
+1. `subactor/onedev-agent`: measure the parallel gate of this repository on pull
+   requests. It was deployed on 2026-12-19 and runs four `tests/*.test.sh` files
+   at a time ([pull request 1397](https://github.com/subactor/onedev-agent/pull/1397)).
+   Before deployment, the 36 suites took 5 min 8 s in an isolated container of the
+   executor image on a busy host. That is still over the five minute target.
 2. `subactor/onedev-agent`: admit new `semcod/planfile` lock digests without a
    deployment for each Goal release
    ([issue 734](https://github.com/subactor/onedev-agent/issues/734)).
