@@ -10,22 +10,37 @@ import sys
 import tempfile
 import unittest
 
+from required_check_fixture import (
+    declaration,
+    external_check_names,
+    hosted_check_names,
+    workflow_yaml,
+)
+
 ROOT = Path(__file__).resolve().parents[1]
 CHECKERS = [ROOT / 'scripts/check_required_checks.py',
             ROOT / 'packages/wellman/src/wellman/_bundled/check_required_checks.py']
-EXTERNAL = {'name': 'onedev/local-verify', 'provider': 'onedev'}
-WORKFLOW = '''name: verification
-on: [push]
-jobs:
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - run: true
-  windows-governance:
-    runs-on: windows-latest
-    steps:
-      - run: true
-'''
+DECLARATION = declaration(ROOT)
+EXTERNAL_NAMES = external_check_names(ROOT)
+EXTERNAL_NAME = next(iter(EXTERNAL_NAMES))
+EXTERNAL = next(
+    copy.deepcopy(item)
+    for item in DECLARATION['externalChecks']
+    if item['name'] == EXTERNAL_NAME
+)
+HOSTED_CHECKS = hosted_check_names(ROOT)
+BASE_DOCUMENT = {
+    key: copy.deepcopy(DECLARATION[key])
+    for key in (
+        'schema',
+        'version',
+        'repository',
+        'workflowFile',
+        'requiredCheckNames',
+        'externalChecks',
+    )
+}
+WORKFLOW = workflow_yaml(HOSTED_CHECKS, trigger='on: [push]')
 
 
 class ExternalCheckTests(unittest.TestCase):
@@ -41,11 +56,7 @@ class ExternalCheckTests(unittest.TestCase):
         self.workflow = self.root / '.github/workflows/ci.yml'
         self.workflow.parent.mkdir(parents=True)
         self.workflow.write_text(WORKFLOW)
-        self.document = {'schema': 'new-project.required-checks/v1', 'version': 1,
-                         'repository': 'wellmanifest/new-project',
-                         'workflowFile': '.github/workflows/ci.yml',
-                         'requiredCheckNames': ['onedev/local-verify', 'test', 'windows-governance'],
-                         'externalChecks': [copy.deepcopy(EXTERNAL)]}
+        self.document = copy.deepcopy(BASE_DOCUMENT)
 
     def run_checker(self, checker, *extra):
         self.source.write_text(json.dumps(self.document))
@@ -70,7 +81,7 @@ class ExternalCheckTests(unittest.TestCase):
 
     def test_existing_hosted_only_declaration_is_unchanged(self):
         self.document.pop('externalChecks')
-        self.document['requiredCheckNames'].remove('onedev/local-verify')
+        self.document['requiredCheckNames'].remove(EXTERNAL_NAME)
         self.assert_result(True)
 
     def test_missing_external_binding_is_not_inferred(self):
@@ -78,15 +89,15 @@ class ExternalCheckTests(unittest.TestCase):
         self.assert_result(False)
 
     def test_missing_windows_job_is_still_refused(self):
-        self.workflow.write_text(WORKFLOW.split('  windows-governance:')[0])
+        self.workflow.write_text(workflow_yaml(HOSTED_CHECKS[:-1], trigger='on: [push]'))
         self.assert_result(False)
 
     def test_omitted_hosted_requirement_is_still_refused(self):
-        self.document['requiredCheckNames'].remove('windows-governance')
+        self.document['requiredCheckNames'].remove(HOSTED_CHECKS[-1])
         self.assert_result(False)
 
     def test_a_hosted_job_cannot_masquerade_as_external(self):
-        self.document['externalChecks'] = [{'name': 'windows-governance', 'provider': 'onedev'}]
+        self.document['externalChecks'] = [{'name': HOSTED_CHECKS[-1], 'provider': 'onedev'}]
         self.assert_result(False)
 
     def test_unknown_provider_is_refused(self):
@@ -94,7 +105,7 @@ class ExternalCheckTests(unittest.TestCase):
         self.assert_result(False)
 
     def test_external_context_must_remain_a_required_check(self):
-        self.document['requiredCheckNames'].remove('onedev/local-verify')
+        self.document['requiredCheckNames'].remove(EXTERNAL_NAME)
         self.assert_result(False)
 
     def test_duplicate_external_bindings_are_refused(self):
@@ -102,24 +113,24 @@ class ExternalCheckTests(unittest.TestCase):
         self.assert_result(False)
 
     def test_duplicate_required_external_names_are_refused(self):
-        self.document['requiredCheckNames'].append('onedev/local-verify')
+        self.document['requiredCheckNames'].append(EXTERNAL_NAME)
         self.assert_result(False)
 
     def test_malformed_or_open_ended_bindings_are_refused(self):
-        for value in [None, {}, 'onedev', [None], ['onedev/local-verify'],
-                      [{'name': 'onedev/local-verify'}],
+        for value in [None, {}, 'onedev', [None], [EXTERNAL_NAME],
+                      [{'name': EXTERNAL_NAME}],
                       [{**EXTERNAL, 'workflowFile': '.github/workflows/ci.yml'}]]:
             with self.subTest(value=value):
                 self.document['externalChecks'] = value
                 self.assert_result(False)
 
     def test_external_declaration_does_not_hide_undeclared_hosted_jobs(self):
-        self.document['requiredCheckNames'] = ['onedev/local-verify']
+        self.document['requiredCheckNames'] = [EXTERNAL_NAME]
         self.assert_result(False)
 
     def test_a_workflow_cannot_publish_the_external_context(self):
-        self.workflow.write_text(WORKFLOW + '''  bridge:
-    name: onedev/local-verify
+        self.workflow.write_text(WORKFLOW + f'''  bridge:
+    name: {EXTERNAL_NAME}
     runs-on: ubuntu-latest
     steps:
       - run: true
@@ -149,7 +160,7 @@ class ExternalCheckTests(unittest.TestCase):
             self.assertTrue(any(f.code == 'GOV-AGENT-HOST-004' for f in findings))
 
     def test_host_anomaly_audit_still_requires_the_windows_job(self):
-        self.workflow.write_text(WORKFLOW.split('  windows-governance:')[0])
+        self.workflow.write_text(workflow_yaml(HOSTED_CHECKS[:-1], trigger='on: [push]'))
         for findings in self.host_findings():
             self.assertTrue(any(f.code == 'GOV-AGENT-HOST-004' for f in findings))
 
@@ -162,7 +173,7 @@ class ExternalCheckTests(unittest.TestCase):
         import jsonschema
         schema = json.loads((ROOT / 'governance/required-checks.schema.json').read_text())
         for bindings in [[{**EXTERNAL, 'provider': 'untrusted'}],
-                         [{**EXTERNAL, 'name': 'windows-governance'}],
+                         [{**EXTERNAL, 'name': HOSTED_CHECKS[-1]}],
                          [{**EXTERNAL, 'extra': True}], [EXTERNAL, EXTERNAL]]:
             with self.subTest(bindings=bindings):
                 self.document['externalChecks'] = bindings
