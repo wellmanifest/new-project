@@ -7,16 +7,16 @@
 - **Utworzono**: 2026-12-19
 
 ## Cel i Zakres
-Hostowane testy trwały 385 s na jednej maszynie, a trzy grupy testów biegły po dwa razy.
-Uruchamiać każdą raz i przenieść zestawy powłoki do drugiego zadania `shell-suites`.
+Trzy grupy hostowanych testów biegły po dwa razy. Uruchamiać każdą raz i podzielić
+najdłuższy zestaw (352 s), żeby nie blokował pozostałych.
 
 ## Kryteria Odbioru (Acceptance Criteria)
 - [x] AC-01: Każda klasa testów `scaffold_bootstrap_test.py` biegnie dokładnie raz i pilnuje tego test.
 - [x] AC-02: Wszystkie zestawy `tests/*.test.sh` nadal biegną w CI.
 
 ## Ryzyka i Uwagi
-- Ruleset GitHub i rejestr Validatora trzeba uzupełnić o `shell-suites` osobno.
-  Do tego czasu te same zestawy egzekwuje wymagany `onedev/local-verify`.
+- Próba z drugim zadaniem `shell-suites` (2 min 18 s i 2 min 47 s) została wycofana:
+  Validator wymaga tej samej listy w rulesecie, swoim rejestrze i tym repozytorium.
 
 ## Granica katalogu
 

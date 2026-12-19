@@ -115,41 +115,82 @@ jobs:
             --format text
       - name: Assert required check names match workflow jobs
         run: python3 scripts/check_required_checks.py
-      # The suites are independent and build private fixtures. Python suites run here
-      # and shell suites in the next job, four at a time. The longest come first and
-      # every result is reported. Each test class runs once: BootstrapTest inside
-      # work_start_test.py, FreshBootstrapTest inside adoption-fresh-bootstrap.test.sh.
+      # The suites are independent and build private fixtures. They run side by side
+      # inside this one job, because job names must match the required checks.
+      # The longest suites come first. Every result is reported. Each bootstrap test
+      # class runs once: BootstrapTest inside work_start_test.py, FreshBootstrapTest
+      # inside adoption-fresh-bootstrap.test.sh.
       - name: Run the test suites in parallel
         run: |
           node --version
           python3 tests/run_parallel.py --jobs 4 --policy governance/delivery-cycle.json <<'SUITES'
-          python3 tests/scaffold_bootstrap_test.py FreshLegacyBootstrapTest
-          python3 tests/scaffold_bootstrap_test.py ScaffoldLegacyBootstrapTest
-          python3 tests/scaffold_bootstrap_test.py UntrackedScaffoldTest
-          python3 tests/scaffold_bootstrap_test.py StandardIdScaffoldBootstrapTest HistoricalRefObservationTest
+          bash tests/worktree-overlap.test.sh
+          bash tests/governance-validator.test.sh
           python3 -B tests/bootstrap_packaging_scope_test.py
           python3 tests/work_start_test.py
-          python3 tests/work_start_controller_test.py
+          bash tests/adoption-fresh-bootstrap.test.sh
+          python3 tests/scaffold_bootstrap_test.py FreshLegacyBootstrapTest
+          bash tests/ticket-allocation-worktree.test.sh
+          python3 tests/scaffold_bootstrap_test.py ScaffoldLegacyBootstrapTest
+          bash tests/agent-hosts.test.sh
+          python3 tests/scaffold_bootstrap_test.py UntrackedScaffoldTest
           python3 -B tests/bootstrap_upgrade_receipt_test.py
+          bash tests/ticket-radar-allocation.test.sh
+          bash tests/adoption-legacy-scaffold.test.sh
+          bash tests/wellman-package.test.sh
+          python3 tests/adoption_upgrade_harmonization_test.py
+          bash tests/adoption-reusable-plan.test.sh
+          bash tests/governance-scripts.test.sh
+          bash tests/ticket-activity.test.sh
+          python3 tests/ticket-recovery.test.py
+          bash tests/adoption-packaging-plan.test.sh
+          python3 tests/scaffold_bootstrap_test.py StandardIdScaffoldBootstrapTest HistoricalRefObservationTest
+          python3 tests/runtime_safety_test.py
+          bash tests/adoption-lock.test.sh
+          bash tests/governance-v147-regressions.test.sh
+          bash tests/ticket-classification-allocation.test.sh
+          python3 tests/terminal_lease_release_test.py
+          bash tests/required-checks.test.sh
+          bash tests/fresh-ticket-delivery-contract.test.sh
+          bash tests/standard-pack-check.test.sh
+          python3 tests/run_parallel_test.py
+          python3 tests/ticket-restoration.test.py
+          python3 tests/workspace_activity_test.py
+          python3 tests/continuity_storage_test.py
+          python3 -m pytest -q -p no:cacheprovider -p no:wellmanifest_governance tests/adoption_release_auth_test.py tests/adoption_upgrade_budget_test.py tests/lease_repository_migration_test.py tests/prune_merged_worktrees_test.py tests/ticket_index_merge_driver_test.py
+          bash tests/work-continuity.test.sh
+          python3 tests/work_start_controller_test.py
+          python3 tests/change_lease_safety_test.py
+          python3 tests/legacy_terminal_retirement_test.py
+          bash tests/governance-activity-performance.test.sh
+          bash tests/workspace-lifecycle.test.sh
+          bash tests/precommit-standard-update.test.sh
+          python3 tests/scope_ownership_message_test.py
+          python3 tests/policy_dsl_adoption_test.py
+          bash tests/governance-v146-regressions.test.sh
+          bash tests/branch-lifecycle.test.sh
+          bash tests/rule-enforcement.test.sh
+          python3 tests/required_checks_binding_test.py
+          python3 tests/ticket_branch_base_test.py
+          python3 tests/ticket_activity_index_test.py
+          python3 tests/registry_runtime_test.py
+          python3 tests/pytest_base_test.py
+          python3 tests/work-registration.test.py
+          python3 tests/workspace_observation_test.py
+          python3 tests/worktrees-adoption.test.py
+          bash tests/decision-record.test.sh
+          bash tests/governance-env.test.sh
+          bash tests/fleet-conformance.test.sh
+          bash tests/pytest-plugin.test.sh
+          bash tests/repository-policy.test.sh
+          bash tests/fleet-report.test.sh
           python3 -B tests/standard_propagation_request_test.py
           python3 tests/protected-local-publication-schema.test.py
-          python3 tests/required_checks_binding_test.py
           python3 tests/wellman-offline-build.test.py
           python3 tests/intent_delivery_messages_test.py
-          python3 tests/ticket_branch_base_test.py
-          python3 tests/scope_ownership_message_test.py
-          python3 tests/ticket_activity_index_test.py
           python3 tests/ticket_activity_linked_policy_test.py
-          python3 tests/registry_runtime_test.py
-          python3 tests/continuity_storage_test.py
           python3 tests/ticket_index_merge_test.py
-          python3 tests/runtime_safety_test.py
           python3 tests/remediation_plan_safety_test.py
-          python3 tests/change_lease_safety_test.py
-          python3 tests/terminal_lease_release_test.py
-          python3 tests/legacy_terminal_retirement_test.py
-          python3 -m pytest -q -p no:cacheprovider -p no:wellmanifest_governance tests/adoption_release_auth_test.py tests/adoption_upgrade_budget_test.py tests/lease_repository_migration_test.py tests/prune_merged_worktrees_test.py tests/ticket_index_merge_driver_test.py
-          python3 tests/adoption_upgrade_harmonization_test.py
           python3 tests/branch_hygiene_template_test.py
           python3 tests/canonical-schema-hosts.test.py
           python3 tests/host_merge_policy_check_test.py
@@ -157,16 +198,12 @@ jobs:
           python3 tests/lifecycle-adoption.test.py
           python3 tests/managed_digest_eol_test.py
           python3 tests/workstream_unowned_paths_test.py
-          python3 tests/policy_dsl_adoption_test.py
-          python3 tests/pytest_base_test.py
           python3 tests/secret_detection_test.py
-          python3 tests/ticket-recovery.test.py
-          python3 tests/ticket-restoration.test.py
-          python3 tests/work-registration.test.py
-          python3 tests/workspace_activity_test.py
-          python3 tests/workspace_observation_test.py
-          python3 tests/worktrees-adoption.test.py
-          python3 tests/run_parallel_test.py
+          bash tests/local-ci-publication.test.sh
+          bash tests/delivery-cycle.test.sh
+          bash tests/governance-fixture-temp.test.sh
+          bash tests/governance-v145-regressions.test.sh
+          bash tests/version-parity.test.sh
           SUITES
       - name: Assert every test suite is wired into this workflow
         run: |
@@ -187,57 +224,6 @@ jobs:
             fi
           done
           test "$missing" -eq 0
-
-  shell-suites:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      - name: Install schema and wheel-test prerequisites
-        run: python3 -m pip install --disable-pip-version-check 'jsonschema==4.25.1' 'setuptools==80.9.0' 'wheel==0.45.1' 'pytest==9.1.1' 'PyYAML==6.0.3'
-      - name: Run the shell suites in parallel
-        run: |
-          node --version
-          python3 tests/run_parallel.py --jobs 4 --policy governance/delivery-cycle.json <<'SUITES'
-          bash tests/worktree-overlap.test.sh
-          bash tests/governance-validator.test.sh
-          bash tests/adoption-fresh-bootstrap.test.sh
-          bash tests/ticket-allocation-worktree.test.sh
-          bash tests/agent-hosts.test.sh
-          bash tests/ticket-radar-allocation.test.sh
-          bash tests/required-checks.test.sh
-          bash tests/wellman-package.test.sh
-          bash tests/decision-record.test.sh
-          bash tests/local-ci-publication.test.sh
-          bash tests/delivery-cycle.test.sh
-          bash tests/governance-scripts.test.sh
-          bash tests/governance-fixture-temp.test.sh
-          bash tests/ticket-classification-allocation.test.sh
-          bash tests/fresh-ticket-delivery-contract.test.sh
-          bash tests/governance-v145-regressions.test.sh
-          bash tests/governance-v146-regressions.test.sh
-          bash tests/governance-v147-regressions.test.sh
-          bash tests/ticket-activity.test.sh
-          bash tests/governance-activity-performance.test.sh
-          bash tests/branch-lifecycle.test.sh
-          bash tests/workspace-lifecycle.test.sh
-          bash tests/governance-env.test.sh
-          bash tests/adoption-lock.test.sh
-          bash tests/adoption-legacy-scaffold.test.sh
-          bash tests/adoption-reusable-plan.test.sh
-          bash tests/adoption-packaging-plan.test.sh
-          bash tests/precommit-standard-update.test.sh
-          bash tests/fleet-conformance.test.sh
-          bash tests/work-continuity.test.sh
-          bash tests/rule-enforcement.test.sh
-          bash tests/pytest-plugin.test.sh
-          bash tests/repository-policy.test.sh
-          bash tests/standard-pack-check.test.sh
-          bash tests/fleet-report.test.sh
-          bash tests/version-parity.test.sh
-          SUITES
 
   windows-governance:
     runs-on: windows-latest
