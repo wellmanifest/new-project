@@ -26,7 +26,7 @@
   "conflictsWith": [],
   "integrationTicket": null,
   "delivery": {
-    "acceptedBaseSha": "57702deedb7e376cd74a00ed39b462f4c8e1f9c4",
+    "acceptedBaseSha": "e173950cdf224ece4a6bc96f73839737bcc00edb",
     "targetBranch": "main",
     "outcome": "Derive required-check test fixtures from the canonical declaration",
     "nonGoals": [
@@ -50,7 +50,8 @@
             "tests/required_check_fixture.py",
             "tests/required_check_fixture_guard_test.py",
             "tests/ci-pr-range.test.py",
-            "tests/required_checks_external_test.py"
+            "tests/required_checks_external_test.py",
+            "tests/required-checks.test.sh"
           ]
         }
       ],
@@ -62,7 +63,7 @@
         "states": [],
         "evidence": []
       },
-      "rollback": "Restore accepted base 57702deedb7e376cd74a00ed39b462f4c8e1f9c4; revert pull request if verification fails."
+      "rollback": "Restore accepted base e173950cdf224ece4a6bc96f73839737bcc00edb; revert pull request if verification fails."
     },
     "runtimeDependencies": [],
     "validation": [
