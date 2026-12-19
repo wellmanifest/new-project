@@ -1,0 +1,83 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-541",
+  "summary": "Run the hosted governance suites in parallel",
+  "workstream": "governance",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-541/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    ".github/workflows/ci.yml",
+    "tests/run_parallel.py",
+    "tests/run_parallel_test.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "50774b6121db1a8acaa7c8650049a3b3afe7ac66",
+    "targetBranch": "main",
+    "outcome": "Run the hosted governance suites in parallel",
+    "nonGoals": [
+      "No test is removed; one suite that ran twice runs once.",
+      "No change to job names or required checks."
+    ],
+    "complexity": "XS",
+    "estimatedMinutes": 10,
+    "budgets": {
+      "maxImplementationFiles": 30,
+      "maxAffectedComponents": 3,
+      "maxPublicInterfaceChanges": 3,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Run the independent suites side by side inside the one `test` job, because job names must equal the required checks.",
+      "components": [
+        {
+          "name": "governance",
+          "paths": [
+            ".github/workflows/ci.yml",
+            "tests/run_parallel.py",
+            "tests/run_parallel_test.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Restore accepted base 57702deedb7e376cd74a00ed39b462f4c8e1f9c4; revert pull request if verification fails."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python3 tests/run_parallel_test.py"
+        ],
+        "evidence": "Failures keep their exit codes and names, commands overlap, and empty or duplicate lists are refused."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "python3 scripts/check_required_checks.py"
+        ],
+        "evidence": "Job names still match; every test file named before is still named."
+      }
+    ]
+  }
+}
