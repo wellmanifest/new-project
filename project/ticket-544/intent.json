@@ -1,0 +1,71 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-544",
+  "summary": "Record the parallel OneDev gate",
+  "workstream": "governance",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P2",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-544/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "docs/information/delivery-cycle.md"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "492745bcf29403a7119d5cd885ff2c6b27a6dbb2",
+    "targetBranch": "main",
+    "outcome": "The delivery-cycle document records the deployed parallel OneDev gate",
+    "nonGoals": [
+      "No policy or code change."
+    ],
+    "complexity": "XS",
+    "estimatedMinutes": 5,
+    "budgets": {
+      "maxImplementationFiles": 1,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Update the existing document.",
+      "components": [
+        {
+          "name": "delivery-cycle-document",
+          "paths": [
+            "docs/information/delivery-cycle.md"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the commit."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "bash tests/delivery-cycle.test.sh"
+        ],
+        "evidence": "The document check passes."
+      }
+    ]
+  }
+}
