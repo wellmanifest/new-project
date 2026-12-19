@@ -3,7 +3,7 @@
   "schema": "wellmanifest.docs/document/v1",
   "id": "delivery-cycle",
   "kind": "information",
-  "version": 2,
+  "version": 3,
   "title": "Five minute pull request delivery cycle",
   "status": "proposed",
   "owner": "wellmanifest/new-project",
@@ -11,7 +11,7 @@
   "created": "2026-12-18",
   "updated": "2026-12-19",
   "review_after": "2027-01-18",
-  "source_revision": "2bc2363158980d2817cc143857cdb827905ac149",
+  "source_revision": "85c176755f635ab5d0c005fbc24114f298f3ee7d",
   "affected_repositories": ["wellmanifest/new-project"],
   "evidence": ["repo://wellmanifest/new-project/governance/delivery-cycle.json", "repo://wellmanifest/new-project/governance/delivery-cycle.schema.json", "repo://wellmanifest/new-project/tests/delivery-cycle.test.sh"]
 }
@@ -142,16 +142,25 @@ smaller fixture instead.
 1. `subactor/onedev-agent`: run the `tests/*.test.sh` files of this repository in
    parallel. The runner starts them one after another. A patch is in
    [issue 1165](https://github.com/subactor/onedev-agent/issues/1165).
-2. `semcod/planfile`: run the hosted tests on all runner cores. Its pull requests
-   wait for the required hosted checks, not for OneDev.
+2. `subactor/onedev-agent`: admit new `semcod/planfile` lock digests without a
+   deployment for each Goal release
+   ([issue 734](https://github.com/subactor/onedev-agent/issues/734)).
 3. Shorten one Validator run, or find what it waits for.
 
 Done since version 1, each measured on one run:
 
 | Change | Before | After |
 | --- | --- | --- |
-| Hosted `test` job of this repository, four suites at a time | 859 s | 415 s |
-| OneDev tests of `subactor/coding-agent`, single tests spread over workers | 375 s on average | 176 s |
+| Hosted `test` job of this repository: four suites at a time, longest first | 859 s | 248 s |
+| OneDev tests of `subactor/coding-agent`: single tests spread over workers | 375 s on average | 176 s |
+| Hosted `ci-loop` of `semcod/planfile`: every runner core | 372 s | 221 s |
+| Hosted `test (3.10)` of `semcod/planfile`: every runner core | 258 s | 84 s |
+
+Running tests in parallel gave these results; removing tests would not have. A
+testless scan of `subactor/coding-agent` found 12 candidate pairs in 1734 tests.
+Removing one test of each pair would save at most 2.2 s of 905 s of test time, so
+none was removed. `semcod/planfile` was not scanned: its OneDev gate already runs
+only the affected tests.
 
 `tests/run_parallel.py` compares the hosted suites with `testBudget` and prints
 a warning when they are over it.
