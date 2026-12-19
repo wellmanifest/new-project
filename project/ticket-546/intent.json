@@ -15,7 +15,8 @@
     "tests/required_check_fixture.py",
     "tests/required_check_fixture_guard_test.py",
     "tests/ci-pr-range.test.py",
-    "tests/required_checks_external_test.py"
+    "tests/required_checks_external_test.py",
+    "tests/required-checks.test.sh"
   ],
   "forbiddenPaths": [
     "project/ticket-*/user-*.md"
