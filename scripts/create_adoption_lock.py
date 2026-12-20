@@ -1443,8 +1443,8 @@ def missing_target_prerequisites(
     return sorted(missing)
 
 
-def ignored_payload_targets(target_root: Path, targets: set[str]) -> list[str]:
-    """Return untracked package targets excluded by target Git ignore rules."""
+def ignored_payload_targets(target_root: Path, targets: set[str], *, no_index: bool = False) -> list[str]:
+    """Return excluded targets; inspect directory rules independently of tracked descendants when requested."""
     if not targets or not target_root.is_dir():
         return []
     work_tree = subprocess.run(
@@ -1466,8 +1466,11 @@ def ignored_payload_targets(target_root: Path, targets: set[str]) -> list[str]:
         # of its own. Never borrow its ancestor's identity or ignored cache.
         return []
     encoded = b"".join(target.encode("utf-8") + b"\0" for target in sorted(targets))
+    command = ["git", "check-ignore", "--stdin", "-z"]
+    if no_index:
+        command.append("--no-index")
     result = subprocess.run(
-        ["git", "check-ignore", "--stdin", "-z"],
+        command,
         env=plan_git_environment(),
         cwd=target_root,
         input=encoded,
@@ -1674,6 +1677,7 @@ def bootstrap_prerequisite_payloads(
 
 
 BOOTSTRAP_SUBACTOR_LEAVES = (".subactor/.gitignore", ".subactor/manifest.json")
+BOOTSTRAP_EDITOR_PARENTS = frozenset({".github", ".github/workflows", ".cursor", ".cursor/rules"})
 
 
 def validate_bootstrap_subactor_ignore(target_root: Path, projected: bytes) -> None:
@@ -1693,7 +1697,7 @@ def validate_bootstrap_subactor_ignore(target_root: Path, projected: bytes) -> N
 
 
 def bootstrap_ignore_payload(target_root: Path, payloads: dict[str, bytes], external: Path) -> tuple[bytes, bytes]:
-    """Append reviewed leaf exceptions, with a bounded root .subactor exception."""
+    """Append reviewed leaf exceptions and narrow, literal parent exceptions."""
     def unique(pairs):
         result = {}
         for key, value in pairs:
@@ -1740,18 +1744,23 @@ def bootstrap_ignore_payload(target_root: Path, payloads: dict[str, bytes], exte
         parents.update(parent.as_posix() for parent in Path(name).parents if parent != Path("."))
     if any(not (target_root / parent).is_dir() for parent in parents):
         raise SystemExit("bootstrap ignore plan requires existing parent directories")
-    excluded_parents = ignored_payload_targets(target_root, parents)
-    if excluded_parents and (excluded_parents != [".subactor"] or set(names) != set(BOOTSTRAP_SUBACTOR_LEAVES)):
+    # Git's default index-aware check can report a directory as visible when it
+    # contains tracked descendants, even though its untracked payload leaves
+    # remain subject to a parent exclusion.
+    excluded_parents = ignored_payload_targets(target_root, parents, no_index=True)
+    subactor_reopen = ".subactor" in excluded_parents
+    if subactor_reopen:
+        if excluded_parents != [".subactor"] or set(names) != set(BOOTSTRAP_SUBACTOR_LEAVES):
+            raise SystemExit("bootstrap ignore plan cannot reopen an excluded parent directory")
+    elif not set(excluded_parents).issubset(BOOTSTRAP_EDITOR_PARENTS):
         raise SystemExit("bootstrap ignore plan cannot reopen an excluded parent directory")
     ignored = ignored_payload_targets(target_root, set(payloads))
     if len(set(names)) != len(names) or set(names) != set(ignored):
         raise SystemExit("bootstrap ignore plan must name every currently ignored payload exactly once")
-    # Check the rule excluding the parent itself as well as the excluded leaves.
-    traced_paths = sorted(names)
-    if excluded_parents:
-        traced_paths.append(".subactor/")
+    # Check the effective rule for each excluded parent as well as each named leaf.
+    traced_paths = sorted(names) + [parent + "/" for parent in excluded_parents]
     trace = subprocess.check_output(
-        ["git", "check-ignore", "--verbose", "-z", "--stdin"], cwd=target_root,
+        ["git", "check-ignore", "--no-index", "--verbose", "-z", "--stdin"], cwd=target_root,
         env=plan_git_environment(), input=b"".join(name.encode() + b"\0" for name in traced_paths))
     fields = trace.split(b"\0")[:-1]
     if len(fields) != 4 * len(traced_paths) or any(fields[i] != b".gitignore" for i in range(0, len(fields), 4)):
@@ -1760,19 +1769,35 @@ def bootstrap_ignore_payload(target_root: Path, payloads: dict[str, bytes], exte
     if excluded_parents:
         mode = plan_git(target_root, "ls-tree", "--format=%(objectmode)", plan["baseSha"], "--", ".gitignore")
         if mode.strip() not in {b"100644", b"100755"}:
-            raise SystemExit("bootstrap .subactor/ exceptions require a committed regular root .gitignore")
-        line, pattern, path = fields[-3:]
+            raise SystemExit("bootstrap parent exceptions require a committed regular root .gitignore")
         original_rules = original.split(b"\n")
-        number = int(line)
-        if (pattern not in (b".subactor/", b"/.subactor/") or path != b".subactor/"
-                or not 1 <= number <= len(original_rules)
-                or original_rules[number - 1].removesuffix(b"\r") != pattern):
-            raise SystemExit("bootstrap ignore plan requires a literal .subactor/ or /.subactor/ rule in the root .gitignore")
+        for index, parent in enumerate(excluded_parents, start=len(names)):
+            line, pattern, path = fields[index * 4 + 1:index * 4 + 4]
+            ancestors = [parent, *(p.as_posix() for p in Path(parent).parents if p != Path("."))]
+            literal_rules = {rule.encode() for ancestor in ancestors for rule in (ancestor + "/", "/" + ancestor + "/")}
+            number = int(line)
+            if (pattern not in literal_rules or path != (parent + "/").encode()
+                    or not 1 <= number <= len(original_rules)
+                    or original_rules[number - 1].removesuffix(b"\r") != pattern):
+                raise SystemExit(f"bootstrap ignore plan requires a literal {parent}/ or /{parent}/ directory rule in the root .gitignore")
         ignore_case = plan_git(target_root, "config", "--type=bool", "--default=false", "--get", "core.ignoreCase")
         if ignore_case.strip() != b"false":
-            raise SystemExit("bootstrap .subactor/ exceptions require case-sensitive Git ignore matching")
-        validate_bootstrap_subactor_ignore(target_root, payloads[".subactor/.gitignore"])
-        parent_rules = b"!/.subactor/\n/.subactor/*\n"
+            raise SystemExit("bootstrap parent exceptions require case-sensitive Git ignore matching")
+        if subactor_reopen:
+            validate_bootstrap_subactor_ignore(target_root, payloads[".subactor/.gitignore"])
+        else:
+            # Once the parent is visible, a nested ignore file could override
+            # the root sibling exclusions or hide one of the managed leaves.
+            # Reject the layout before installing any parent exceptions.
+            for parent in parents & BOOTSTRAP_EDITOR_PARENTS:
+                relative = parent + "/.gitignore"
+                child_ignore = target_root / relative
+                if relative in payloads or child_ignore.exists() or child_ignore.is_symlink():
+                    raise SystemExit("bootstrap GitHub and Cursor parent exceptions refuse nested .gitignore files")
+        # Reopen only the required directory chain and immediately ignore all
+        # of its children. The exact reviewed leaf exceptions are appended last.
+        for parent in sorted(excluded_parents, key=lambda value: (value.count("/"), value)):
+            parent_rules += (f"!/{parent}/\n/{parent}/*\n").encode()
     content = payloads[".gitignore"]
     if not content.startswith(original):
         raise SystemExit("bootstrap ignore projection must preserve original bytes")
@@ -1941,6 +1966,7 @@ def _load_bootstrap_reusable_callers(
 def bootstrap_reusable_declaration(
     target_root: Path, payloads: dict[str, bytes], plan_path: Path,
     implementation_paths: list[str] | None = None,
+    *, ignored_workflows: tuple[str, ...] = (),
 ) -> dict[str, object]:
     """Project future check names from one bounded, fully covered reusable plan.
 
@@ -1994,6 +2020,8 @@ def bootstrap_reusable_declaration(
         workflows = mirror / ".github/workflows"
         workflows.mkdir(parents=True)
         for path in sorted(workflows_dir.glob("*.y*ml")):
+            if path.relative_to(target_root).as_posix() in ignored_workflows:
+                continue
             if path.is_symlink() or not path.is_file():
                 raise SystemExit("unsafe target workflow in bootstrap plan")
             (workflows / path.name).write_bytes(path.read_bytes())
@@ -2033,6 +2061,7 @@ def project_inherited_required_checks(
     bootstrap_plan: Path | None = None,
     implementation_paths: list[str] | None = None,
     repository: str | None = None,
+    *, first_bootstrap: bool = False,
 ) -> None:
     """Replace only the hub's inherited check declaration with target truth.
 
@@ -2061,6 +2090,14 @@ def project_inherited_required_checks(
         for target, content in payloads.items()
         if target.startswith(".github/workflows/")
     }
+    # An ignored, untracked workflow will never run in the target repository.
+    # The reviewed managed overlays are included because the installer projects
+    # their exact trackable leaves. Keep unrelated ignored workflow bytes private.
+    ignored_workflows = ()
+    if first_bootstrap:
+        existing_workflows = {path.relative_to(target_root).as_posix()
+                              for path in (target_root / ".github/workflows").glob("*.y*ml")}
+        ignored_workflows = tuple(ignored_payload_targets(target_root, existing_workflows - set(workflow_payloads)))
     generator_path = Path(__file__).resolve().with_name("generate_required_checks.py")
     spec = importlib.util.spec_from_file_location("new_project_required_checks", generator_path)
     if spec is None or spec.loader is None:
@@ -2071,9 +2108,9 @@ def project_inherited_required_checks(
     if repository is not None and origin is not None and origin.casefold() != repository.casefold():
         raise SystemExit(f"--repository {repository} disagrees with origin {origin}")
     derived = (bootstrap_reusable_declaration(target_root, workflow_payloads, bootstrap_plan,
-                                              implementation_paths)
+                                              implementation_paths, ignored_workflows=ignored_workflows)
                if bootstrap_plan is not None else generator.declaration_for(
-                   target_root, ignored=(), workflow_payloads=workflow_payloads,
+                   target_root, ignored=ignored_workflows, workflow_payloads=workflow_payloads,
                    repository=repository))
     if derived is None:
         # A target without an origin remote or --repository has no
@@ -2543,7 +2580,8 @@ def _main(argv: list[str] | None = None, *, _upgrade_ownership: dict | None = No
 
     bootstrap_paths: list[str] = []
     project_inherited_required_checks(target_root, payloads, args.bootstrap_reusable_plan,
-                                     bootstrap_paths, args.repository)
+                                     bootstrap_paths, args.repository,
+                                     first_bootstrap=args.bootstrap_native_adoption or args.migrate_wellman_scaffold)
     if bootstrap_paths:
         # These three exact target paths need an owner before real allocation.
         # This is a target manifest declaration, never a writer/merge grant.

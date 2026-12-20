@@ -79,6 +79,100 @@ class BootstrapIgnorePlanTest(unittest.TestCase):
                              gitignoreSha256=hashlib.sha256(self.original).hexdigest())
         self.save()
 
+    def prepare_editor_layout(self, rules=b'.github/\n/.cursor/\n'):
+        self.original = b'# Legacy editor ignores\n.aider*\nsecrets/\n' + rules
+        (self.target / '.gitignore').write_bytes(self.original)
+        (self.target / 'project/TICKETS.md').write_text('# Ticket index\n')
+        for directory in ['.github/workflows', '.cursor/rules']:
+            (self.target / directory).mkdir(parents=True, exist_ok=True)
+        tracked = self.target / '.github/workflows/existing.yml'
+        tracked.write_bytes(b'name: Existing\non: push\njobs:\n  existing:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n')
+        self.command(self.target, 'git', 'add', '.gitignore', 'project/TICKETS.md')
+        self.command(self.target, 'git', 'add', '-f', '.github/workflows/existing.yml')
+        self.command(self.target, 'git', 'commit', '-q', '-m', 'Committed editor ignore and existing workflow')
+        self.head = self.command(self.target, 'git', 'rev-parse', 'HEAD').stdout.strip()
+        self.names = ['.aider.conf.yml', '.github/copilot-instructions.md',
+                      '.github/workflows/new-project-governance.yml',
+                      '.github/workflows/new-project-branch-hygiene.yml', '.cursor/rules/new-project-standard.mdc']
+        self.payloads = {name: b'fixture' for name in self.names}
+        self.payloads['.gitignore'] = self.original
+        self.document.update(baseSha=self.head, paths=self.names,
+                             gitignoreSha256=hashlib.sha256(self.original).hexdigest())
+        self.save()
+        return tracked
+
+    def test_editor_parent_projection_preserves_tracked_and_ignored_siblings(self):
+        tracked = self.prepare_editor_layout()
+        protected = {'.github/private.txt', '.github/workflows/private.yml', '.github/WORKFLOWS/private.yml',
+                     '.cursor/private.txt', '.cursor/rules/private.mdc', '.cursor/rules/NEW-PROJECT-STANDARD.MDC',
+                     'nested/.github/private.txt', '.aider.history', 'secrets/password'}
+        self.assertEqual(self.module.ignored_payload_targets(self.target, protected), sorted(protected))
+        projected = self.resolve()
+        self.assertEqual((self.target / '.gitignore').read_bytes(), self.original)
+        (self.target / '.gitignore').write_bytes(projected)
+        self.assertTrue(projected.startswith(self.original))
+        self.assertEqual(self.module.ignored_payload_targets(self.target, set(self.names)), [])
+        self.assertEqual(self.module.ignored_payload_targets(self.target, protected), sorted(protected))
+        self.assertEqual(tracked.read_bytes(), b'name: Existing\non: push\njobs:\n  existing:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n')
+        self.assertEqual(self.command(self.target, 'git', 'status', '--porcelain').stdout, ' M .gitignore\n')
+        for directory in ['.github/workflows', '.cursor/rules']:
+            self.assertTrue((self.target / directory).is_dir())
+
+    def test_editor_parent_projection_accepts_existing_tracked_managed_leaf(self):
+        self.prepare_editor_layout()
+        managed = '.github/copilot-instructions.md'
+        (self.target / managed).write_bytes(self.payloads[managed])
+        self.command(self.target, 'git', 'add', '-f', managed)
+        self.command(self.target, 'git', 'commit', '-q', '-m', 'Existing managed leaf')
+        self.head = self.command(self.target, 'git', 'rev-parse', 'HEAD').stdout.strip()
+        self.names.remove(managed)
+        self.document.update(baseSha=self.head, paths=self.names)
+        self.save()
+        projected = self.resolve()
+        (self.target / '.gitignore').write_bytes(projected)
+        self.assertEqual(self.module.ignored_payload_targets(self.target, set(self.payloads)), [])
+        self.assertEqual((self.target / managed).read_bytes(), self.payloads[managed])
+        self.assertEqual(self.command(self.target, 'git', 'status', '--porcelain').stdout, ' M .gitignore\n')
+
+    def test_editor_parent_projection_with_trackable_root(self):
+        self.prepare_editor_layout(b'/.github/workflows/\n/.cursor/rules/\n')
+        self.names.remove('.github/copilot-instructions.md')
+        self.save()
+        projected = self.resolve()
+        (self.target / '.gitignore').write_bytes(projected)
+        self.assertEqual(self.module.ignored_payload_targets(self.target, set(self.names)), [])
+        self.assertEqual(self.module.ignored_payload_targets(self.target, {
+            '.github/private.txt', '.github/workflows/private.yml', '.cursor/private.txt', '.cursor/rules/private.mdc',
+        }), ['.cursor/rules/private.mdc', '.github/workflows/private.yml'])
+
+    def test_editor_parent_refuses_wildcard_exclusion(self):
+        self.prepare_editor_layout(b'/.git[h]ub/\n/.cursor/\n')
+        with self.assertRaisesRegex(SystemExit, 'literal .*github/'):
+            self.resolve()
+        self.assertEqual((self.target / '.gitignore').read_bytes(), self.original)
+
+    def test_editor_parent_refuses_local_exclude_source(self):
+        self.prepare_editor_layout(b'/.github/\n')
+        (self.target / '.git/info/exclude').write_text('.cursor/\n')
+        with self.assertRaisesRegex(SystemExit, 'only root'):
+            self.resolve()
+        self.assertEqual((self.target / '.gitignore').read_bytes(), self.original)
+
+    def test_editor_parent_refuses_nested_ignore_and_case_insensitive_rules(self):
+        self.prepare_editor_layout()
+        for name in ['.github/.gitignore', '.github/workflows/.gitignore', '.cursor/rules/.gitignore']:
+            with self.subTest(name=name):
+                path = self.target / name
+                path.write_bytes(b'!/private.txt\n')
+                with self.assertRaisesRegex(SystemExit, 'nested .gitignore'):
+                    self.resolve()
+                path.unlink()
+                self.assertEqual((self.target / '.gitignore').read_bytes(), self.original)
+        self.command(self.target, 'git', 'config', 'core.ignoreCase', 'true')
+        with self.assertRaisesRegex(SystemExit, 'case-sensitive'):
+            self.resolve()
+        self.assertEqual((self.target / '.gitignore').read_bytes(), self.original)
+
     def test_exact_leaf_projection_preserves_unrelated_ignore_rules(self):
         projected = self.resolve()
         self.assertEqual((self.target / '.gitignore').read_bytes(), self.original)
@@ -378,6 +472,25 @@ class BootstrapIgnorePlanTest(unittest.TestCase):
 
     def test_first_install_check_and_canonical_allocation(self):
         self.exercise_install_and_allocation('--bootstrap-native-adoption')
+
+    def test_legacy_editor_parent_first_install_and_canonical_allocation(self):
+        tracked = self.prepare_editor_layout()
+        protected = {}
+        for name in ['.github/workflows/private.yml', '.github/private.json', '.cursor/rules/private.mdc',
+                     '.cursor/private.json', 'nested/.github/private.yml', '.aider.history']:
+            path = self.target / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            protected[name] = f'Fixture data for {name}\n'.encode()
+            path.write_bytes(protected[name])
+        self.assertEqual(self.module.ignored_payload_targets(self.target, set(self.names) | set(protected)),
+                         sorted(set(self.names) | set(protected)))
+        receipt = self.install('--bootstrap-native-adoption', protected=protected)
+        for name, content in protected.items():
+            self.assertEqual((self.target / name).read_bytes(), content)
+        self.assertEqual(self.module.ignored_payload_targets(self.target, set(protected)), sorted(protected))
+        self.assertEqual(tracked.read_bytes(), b'name: Existing\non: push\njobs:\n  existing:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n')
+        self.assertTrue(set(self.names).issubset(receipt['files']))
+        self.allocate(receipt)
 
     def test_legacy_subactor_parent_first_install_and_canonical_allocation(self):
         self.prepare_subactor_layout()
