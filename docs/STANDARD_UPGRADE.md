@@ -868,3 +868,24 @@ the live allocating owner's session. Read the new fencing token before using
 the original pinned adopter in the ticket checkout. The new receipt is stored
 in `.subactor/receipts/bootstrap-adoption-scope/` and publication goes through
 the target repository's independent checks and review.
+
+### First-adoption overlap check with preserved primary bootstrap (0.20.180)
+
+During first native adoption, the registered primary checkout intentionally
+retains the verified `.subactor/receipts/bootstrap-adoption.json` installer
+payload while the allocated canonical `ticket-NNN--slug` checkout applies and
+commits the same published `wellmanifest/new-project` package. Without pairing
+that preserved bootstrap state explicitly, `worktree_overlap_check.py` (invoked
+by `.githooks/pre-commit` through `worktree_guard.py --once`) would report
+`GOV-WORKTREE-OVERLAP-001` across every installed governance path.
+
+From `0.20.180`, `contested_paths` subtracts only the exact, unstaged, byte-for-byte
+verified installer files recorded in primary's `.subactor/receipts/bootstrap-adoption.json`
+when paired exclusively with its canonical first-adoption ticket checkout whose
+`intent.json` binds `delivery.acceptedBaseSha == receipt.baseSha` and
+`delivery.standardAdoption.fromRevision == null` to a published
+`.governance/manifest.lock.json` descending from primary `HEAD`. Primary remains
+marked `dirty` in inventory; modified or staged bootstrap files, foreign dirty
+overlaps, unpublished locks, moved `HEAD`, non-adoption peers, noncanonical
+checkouts, and symlinked paths continue to fail closed with `GOV-WORKTREE-OVERLAP-001`.
+This observation grants neither writer nor merge authority.

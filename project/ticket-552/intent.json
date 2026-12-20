@@ -1,0 +1,119 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-552",
+  "summary": "Exempt verified primary bootstrap adoption bytes in worktree overlap check",
+  "workstream": "governance",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P2",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-552/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "scripts/worktree_overlap_check.py",
+    "tests/worktree-overlap.test.sh",
+    "tests/worktree-bootstrap-overlap.test.py",
+    "docs/STANDARD_UPGRADE.md",
+    "error/GOV-WORKTREE-OVERLAP.md",
+    "VERSION",
+    "CHANGELOG.md",
+    "governance/manifest.default.json",
+    "governance/manifest.hub.json",
+    "packages/wellman/pyproject.toml"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "8b9a1239557bf39aafc26c90aee90bdfa7756896",
+    "targetBranch": "main",
+    "outcome": "Allow canonical first-adoption ticket commits when the primary checkout holds only verified published bootstrap-adoption installer bytes without bypassing pre-commit worktree guards, and prepare immutable release 0.20.180.",
+    "nonGoals": [
+      "Weakening GOV-WORKTREE-OVERLAP-001 checks for foreign dirty files, modified bootstrap bytes, non-adoption tickets, or unpublished adoption locks.",
+      "Introducing circular imports or extra git status/worktree-list calls in inspect_checkout or discover_checkouts."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 25,
+    "budgets": {
+      "maxImplementationFiles": 15,
+      "maxAffectedComponents": 3,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Verify primary bootstrap-adoption receipt, published lock, immutable base tree, and canonical first-adoption peer intent fail-closed inside contested_paths.",
+      "components": [
+        {
+          "name": "overlap-checker",
+          "paths": [
+            "scripts/worktree_overlap_check.py"
+          ]
+        },
+        {
+          "name": "overlap-tests",
+          "paths": [
+            "tests/worktree-overlap.test.sh",
+            "tests/worktree-bootstrap-overlap.test.py"
+          ]
+        },
+        {
+          "name": "docs-and-release-metadata",
+          "paths": [
+            "docs/STANDARD_UPGRADE.md",
+            "error/GOV-WORKTREE-OVERLAP.md",
+            "VERSION",
+            "CHANGELOG.md",
+            "governance/manifest.default.json",
+            "governance/manifest.hub.json",
+            "packages/wellman/pyproject.toml"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Restore accepted base 8b9a1239557bf39aafc26c90aee90bdfa7756896; revert pull request if verification fails."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python3 tests/worktree-bootstrap-overlap.test.py"
+        ],
+        "evidence": "All positive and fail-closed negative primary bootstrap overlap tests pass against real Git checkouts."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "bash tests/worktree-overlap.test.sh",
+          "bash tests/adoption-fresh-bootstrap.test.sh",
+          "bash tests/adoption-legacy-scaffold.test.sh"
+        ],
+        "evidence": "Worktree overlap, worktree-list count, single git status, and bootstrap adoption suites pass."
+      },
+      {
+        "criterion": "AC-03",
+        "commands": [
+          "bash tests/version-parity.test.sh",
+          "bash tests/wellman-package.test.sh",
+          "python3 packages/wellman/sync_bundled.py --check",
+          "./project/governance-check.sh --base main"
+        ],
+        "evidence": "Version parity, bundled runtime closure, and governance gate pass for 0.20.180."
+      }
+    ]
+  }
+}
