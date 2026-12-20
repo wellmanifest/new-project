@@ -783,8 +783,10 @@ Use the published `bootstrap_packaging_scope.py --first-adoption` when a local
 file-backed first native ticket has omitted required bootstrap paths. The
 published installer must already be present in the registered primary checkout
 and the ticket must still be at the same base with only its ticket metadata.
-Complete the ticket's `delivery.standardAdoption` intent with the published
-revision in the primary bootstrap receipt.
+An explicit `fresh` or `legacy-scaffold` bootstrap receipt must match the
+committed governance provenance and published installer bytes. Complete the
+ticket's `delivery.standardAdoption` intent with the published revision in
+that primary bootstrap receipt.
 
 Use the request fields above with schema `new-project.bootstrap-adoption-scope/v1`.
 Add `bootstrapDirtyDigest` from `work_start_check.dirty_observation(primary)[1]`.

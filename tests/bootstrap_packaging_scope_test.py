@@ -316,8 +316,10 @@ class PackagingScopeTest(unittest.TestCase):
 
 
 class FirstAdoptionScopeTest(unittest.TestCase):
+    fixture_class = fixtures.FreshBootstrapTest
+
     def setUp(self):
-        self.fixture = fixtures.FreshBootstrapTest()
+        self.fixture = self.fixture_class()
         with redirect_stdout(io.StringIO()):
             self.fixture.setUp()
         self.addCleanup(self.fixture.doCleanups)
@@ -393,6 +395,8 @@ class FirstAdoptionScopeTest(unittest.TestCase):
             ('paths', ['foreign.txt'], 'path_is_not_a_bootstrap_control'),
             ('bootstrapDirtyDigest', '0' * 64, 'bootstrap_primary_dirty_digest_changed'),
             ('bootstrapReceiptSha256', '0' * 64, 'bootstrap_receipt_changed'),
+            ('leaseSha256', '0' * 64, 'scope_cas_changed'),
+            ('intentSha256', '0' * 64, 'scope_cas_changed'),
             ('leaseRevision', 2, 'stale_fencing'),
         ):
             with self.subTest(key=key):
@@ -410,6 +414,35 @@ class FirstAdoptionScopeTest(unittest.TestCase):
         self.request['bootstrapDirtyDigest'] = self.fixture.checksum()
         self.assert_refused('Bootstrap payload changed')
 
+
+
+class LegacyFirstAdoptionScopeTest(FirstAdoptionScopeTest):
+    fixture_class = fixtures.BootstrapTest
+
+    def test_legacy_receipt_requires_verified_provenance(self):
+        original = self.receipt.read_bytes()
+        receipt = json.loads(original)
+        self.assertEqual(receipt['bootstrapKind'], 'legacy-scaffold')
+        for change, diagnostic in (
+            ({'bootstrapKind': 'fresh'}, 'Fresh bootstrap cannot replace committed governance'),
+            ({'bootstrapKind': 'unknown'}, 'first_adoption_bootstrap_receipt_required'),
+            ({'sourceRevision': '0' * 40}, 'Bootstrap requires a published adoption lock'),
+            ({'baseSha': '0' * 40}, 'Bootstrap receipt bindings are invalid'),
+        ):
+            with self.subTest(change=change):
+                self.receipt.write_text(json.dumps({**receipt, **change}) + '\n')
+                self.request['bootstrapReceiptSha256'] = hashlib.sha256(self.receipt.read_bytes()).hexdigest()
+                self.assert_refused(diagnostic)
+        self.receipt.write_bytes(original)
+
+    def test_legacy_first_adoption_requires_live_owner(self):
+        lease = json.loads(self.before_lease)
+        lease.update(issuedAt='2000-01-01T00:00:00Z', heartbeatAt='2000-01-01T00:00:00Z',
+                     expiresAt='2000-01-01T01:00:00Z')
+        self.lease.write_text(json.dumps(lease) + '\n')
+        self.before_lease = self.lease.read_bytes()
+        self.request['leaseSha256'] = hashlib.sha256(self.before_lease).hexdigest()
+        self.assert_refused('live_owner_required')
 
 
 class NativeGovernancePredicateTest(unittest.TestCase):
