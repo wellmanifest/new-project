@@ -3,7 +3,7 @@
   "schema": "new-project.governance/v2",
   "standard": {
     "id": "wellmanifest/new-project",
-    "version": "0.20.177"
+    "version": "0.20.178"
   },
   "repository": {
     "mode": "standalone",
@@ -34,6 +34,7 @@
     "CHANGELOG.md",
     "TODO.md",
     "AGENTS.md",
+    ".cache",
     "project/TICKETS.md",
     "project/new-ticket.sh",
     "project/readme.sh"
@@ -138,6 +139,7 @@
         "ownedPaths": [
           ".aider.conf.yml",
           ".benchmarks/**",
+          ".cache",
           ".cursor/rules/**",
           ".githooks/**",
           ".github/copilot-instructions.md",

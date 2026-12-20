@@ -15,6 +15,7 @@ Katalog ten zawiera znormalizowane szablony plików wykorzystywane podczas gener
 | **`intent.template.json`** | `project/ticket-{NNN}/intent.json` | Maszynowy zakres zmian używany przez deterministyczny governance gate. |
 | **`AGENTS.template.md`** | `AGENTS.md` | Trwały punkt wejścia wymuszający ticket-first dla agentów w repozytorium docelowym. |
 | **`CODEOWNERS.template`** | `.github/CODEOWNERS` | Wzorzec ochrony governance; wymaga zastąpienia unresolved prawdziwym zespołem GitHub. |
+| **`cache.template.json`** | `.cache` | Pusta deklaracja `wellmanifest.cache/v1`. Projekt uzupełnia ją o ścieżki o potwierdzonej odtwarzalności i znanej retencji. |
 
 ## Zastosowanie
 

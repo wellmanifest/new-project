@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## [0.20.178] - 2026-12-19
+
+- Require a repository-local `.cache` declaration and ship an empty, project-owned seed so unknown data is never implicitly declared disposable. Allow the governance workstream to own a newly seeded declaration while retaining existing project ownership. [ticket-547]
+
 ## [0.20.177] - 2026-12-18
 
 - The managed governance workflow enables the pip cache only when the repository has `requirements.txt` or `pyproject.toml`, so repositories without Python dependency files no longer fail at "Set up Python" before the gate starts. [ticket-537]
