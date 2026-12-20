@@ -242,6 +242,125 @@ class RefreshTest(unittest.TestCase):
         self.assertEqual(self.receipt.read_bytes(), self.original)
         self.assertEqual((path / 'concurrent.txt').read_text(), 'other writer\n')
 
+    def test_preserved_noncanonical_worktree_refreshes_and_rejects_dirty_state(self):
+        target = self.base / 'product-noncanonical'
+        no_hooks = self.base / 'fixture-no-hooks'
+        no_hooks.mkdir(exist_ok=True)
+        self.command(self.base, 'git', 'init', '--quiet', '-b', 'main', str(target))
+        self.command(target, 'git', 'config', 'user.name', 'Fixture')
+        self.command(target, 'git', 'config', 'user.email', 'fixture@example.invalid')
+        self.command(target, 'git', 'remote', 'add', 'origin', 'https://github.com/semcod/algitex.git')
+        (target / '.governance').mkdir()
+        (target / '.governance/manifest.json').write_text(json.dumps({
+            'schema': 'wellmanifest.manifest/v1',
+            'standard': {'id': 'profile:baseline', 'version': '0.20.37'},
+        }))
+        (target / 'README.md').write_text('# Product\n')
+        (target / '.gitignore').write_text('/.worktrees/\n/.subactor/receipts/\n')
+        (target / 'foreign.txt').write_text('original\n')
+        self.command(target, 'git', 'add', '.')
+        self.command(target, 'git', 'commit', '--quiet', '-m', 'Legacy scaffold')
+        fork_base = self.command(target, 'git', 'rev-parse', 'HEAD').stdout.strip()
+
+        legacy_wt = target / '.worktrees/chore--legacy-noncanonical'
+        self.command(target, 'git', 'worktree', 'add', '--quiet',
+                     '-b', 'chore/legacy-noncanonical', str(legacy_wt), fork_base)
+        (legacy_wt / 'note.txt').write_text('merged change\n', encoding='utf-8')
+        self.command(legacy_wt, 'git', 'add', 'note.txt')
+        self.command(legacy_wt, 'git', 'commit', '--quiet', '-m', 'chore: legacy noncanonical')
+        legacy_head = self.command(legacy_wt, 'git', 'rev-parse', 'HEAD').stdout.strip()
+
+        (target / 'note.txt').write_text('merged change\n', encoding='utf-8')
+        self.command(target, 'git', 'add', 'note.txt')
+        self.command(target, 'git', 'commit', '--quiet', '-m', 'chore: legacy noncanonical (#18)')
+        head = self.command(target, 'git', 'rev-parse', 'HEAD').stdout.strip()
+        self.command(target, 'git', 'update-ref', 'refs/remotes/origin/main', head)
+        for rel in ['VERSION', 'CHANGELOG.md', 'TODO.md', 'project/TICKETS.md']:
+            p = target / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text('0.1.0\n' if rel == 'VERSION' else '# Fixture\n')
+
+        common = self.command(target, 'git', 'rev-parse', '--path-format=absolute', '--git-common-dir').stdout.strip()
+        dirty_res = self.command(
+            legacy_wt,
+            sys.executable,
+            '-c',
+            (
+                'import sys; from pathlib import Path; '
+                f'sys.path.insert(0, {str(self.source / "scripts")!r}); '
+                'import work_start_check; print(work_start_check.dirty_observation(Path("."))[1])'
+            ),
+        )
+        plan_file = self.base / 'noncanonical-refresh-plan.json'
+        plan_file.write_text(json.dumps({
+            'schema': 'new-project.bootstrap-preserved-worktrees-plan/v1',
+            'baseSha': head,
+            'commonGitDir': common,
+            'repository': 'semcod/algitex',
+            'grantsWriterAuthority': False,
+            'grantsPublicationAuthority': False,
+            'checkouts': [{
+                'worktreePath': '.worktrees/chore--legacy-noncanonical',
+                'branch': 'refs/heads/chore/legacy-noncanonical',
+                'headSha': legacy_head,
+                'dirtyDigest': dirty_res.stdout.strip(),
+                'mergeEvidence': {
+                    'pullRequest': 18,
+                    'mergeCommitSha': head,
+                    'mergedBy': 'tom-sapletta-com',
+                    'mergedAt': '2026-12-15T22:14:58Z',
+                    'authority': 'manual-owner-override',
+                },
+            }],
+        }), encoding='utf-8')
+
+        with patch.object(self.adopter, 'verify_publication_evidence'), redirect_stdout(io.StringIO()):
+            self.assertEqual(self.adopter.main([
+                '--target-root', str(target), '--source-revision', self.old_revision,
+                '--migrate-wellman-scaffold', '--bootstrap-preserved-worktree-plan', str(plan_file),
+                '--upgrade',
+            ]), 0)
+            self.assertEqual(self.adopter.main([
+                '--target-root', str(target), '--source-revision', self.revision, '--upgrade',
+            ]), 0)
+            self.assertEqual(self.adopter.main([
+                '--target-root', str(target), '--source-revision', self.revision,
+                '--refresh-bootstrap-receipt', '--upgrade',
+            ]), 0)
+
+        receipt = json.loads((target / '.subactor/receipts/bootstrap-adoption.json').read_bytes())
+        self.assertEqual(receipt['sourceRevision'], self.revision)
+        self.assertEqual(receipt['preservedNoncanonicalWorktrees']['checkouts'][0]['headSha'], legacy_head)
+
+        checksum = self.command(
+            target, sys.executable, '-c',
+            "import sys; from pathlib import Path; sys.path.insert(0, '.governance'); "
+            "import work_start_check; print(work_start_check.dirty_observation(Path('.'))[1])",
+        ).stdout.strip()
+        obs = self.command(
+            target, sys.executable, '.governance/work_start_check.py', '--root', '.',
+            '--workstream', 'governance', '--path', '.governance/**',
+            '--allocation-check', '--bootstrap-adoption-digest', checksum,
+        )
+        self.assertEqual(json.loads(obs.stdout)['route'], 'NEW_TICKET_CANDIDATE')
+        allocated = self.command(
+            target, 'bash', './project/new-ticket.sh', '--title', 'Adopt governance',
+            '--agent', 'fixture', '--workstream', 'governance', '--path', '.governance/**',
+            '--worktree-slug', 'receipt-noncanonical', '--bootstrap-adoption-digest', checksum,
+        )
+        self.assertIn('Successfully allocated ticket-001', allocated.stdout)
+        self.assertEqual(self.command(legacy_wt, 'git', 'rev-parse', 'HEAD').stdout.strip(), legacy_head)
+
+        # Making the preserved noncanonical checkout dirty must fail refresh closed.
+        (target / '.git/new-project-ticket-high-water').unlink()
+        (legacy_wt / 'dirty.txt').write_text('unfinished\n', encoding='utf-8')
+        with self.assertRaises((SystemExit, ValueError, OSError, subprocess.SubprocessError)):
+            with patch.object(self.adopter, 'verify_publication_evidence'), redirect_stdout(io.StringIO()):
+                self.adopter.main([
+                    '--target-root', str(target), '--source-revision', self.revision,
+                    '--refresh-bootstrap-receipt', '--upgrade',
+                ])
+
 
 if __name__ == '__main__':
     unittest.main()
