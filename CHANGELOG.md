@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.20.180] - 2026-12-20
+
+- Exempt exact, unstaged, byte-verified primary `.subactor/receipts/bootstrap-adoption.json` installer paths in `scripts/worktree_overlap_check.py` only when paired with a canonical first-adoption ticket checkout (`delivery.standardAdoption.fromRevision == null`, published lock, matching `baseSha` and `commonGitDir`) while preserving fail-closed `GOV-WORKTREE-OVERLAP-001` on tampering, foreign dirty overlaps, staged/modified bytes, unpublished locks, moved `HEAD`, noncanonical peers, and symlinks. [ticket-552]
+
 ## [0.20.179] - 2026-12-20
 
 - Admit exact preserved terminal noncanonical legacy checkouts via opt-in external `--bootstrap-preserved-worktree-plan` (`new-project.bootstrap-preserved-worktrees-plan/v1`) bound to base HEAD, common Git dir, repository, clean tracked/index state, `dirtyDigest`, merge commit ancestry/tree parity/patch-id, and lease checks, while preserving ignored files and branch recoverability. [ticket-551]
