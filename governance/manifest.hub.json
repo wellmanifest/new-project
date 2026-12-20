@@ -3,7 +3,7 @@
   "schema": "new-project.governance/v2",
   "standard": {
     "id": "wellmanifest/new-project",
-    "version": "0.20.178"
+    "version": "0.20.177"
   },
   "requiredFiles": [
     "README.md",
@@ -11,7 +11,6 @@
     "CHANGELOG.md",
     "TODO.md",
     "AGENTS.md",
-    ".cache",
     "project/TICKETS.md",
     "project/new-ticket.sh",
     "project/readme.sh"

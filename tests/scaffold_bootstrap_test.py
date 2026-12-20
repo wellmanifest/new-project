@@ -19,45 +19,6 @@ CHANGED = ('project/new-ticket.sh', 'scripts/create_adoption_lock.py', 'scripts/
            'scripts/ticket_storage.py', 'scripts/governance_check.py', 'scripts/ticket_activity.py')
 
 
-class CacheSeedTemplateTest(unittest.TestCase):
-    def test_generic_cache_seed_declares_no_cleanup_paths(self):
-        package = json.loads((ROOT / 'governance/package-manifest.json').read_text(encoding='utf-8'))
-        entries = [item for item in package['files'] if item['target'] == '.cache']
-        self.assertEqual(len(entries), 1)
-        self.assertEqual(entries[0]['strategy'], 'seed')
-        seed = json.loads((ROOT / entries[0]['source']).read_text(encoding='utf-8'))
-        self.assertEqual(seed, {'schema': 'wellmanifest.cache/v1', 'entries': []})
-
-    def test_cache_seed_scope_preserves_existing_declaration_and_directory(self):
-        sys.path.insert(0, str(ROOT / 'scripts'))
-        self.addCleanup(sys.path.remove, str(ROOT / 'scripts'))
-        from create_adoption_lock import allocation_seed_ownership
-
-        source = json.loads((ROOT / 'governance/manifest.default.json').read_text(encoding='utf-8'))
-        package = json.loads((ROOT / 'governance/package-manifest.json').read_text(encoding='utf-8'))
-        seed = [entry for entry in package['files'] if entry['target'] == '.cache']
-        target = json.loads(json.dumps(source))
-        target['coordination']['workstreams']['governance']['ownedPaths'].remove('.cache')
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            own = json.loads(json.dumps(target))
-            self.assertEqual(allocation_seed_ownership(root, seed, source, own), ['.cache'])
-            self.assertIn('.cache', own['coordination']['workstreams']['governance']['ownedPaths'])
-            path = root / '.cache'
-            content = b'{"schema":"wellmanifest.cache/v1","entries":[]}\n'
-            path.write_bytes(content)
-            own = json.loads(json.dumps(target))
-            self.assertEqual(allocation_seed_ownership(root, seed, source, own), [])
-            self.assertEqual(path.read_bytes(), content)
-            path.unlink()
-            path.mkdir()
-            canary = path / 'unique-data'
-            canary.write_bytes(b'preserve')
-            own = json.loads(json.dumps(target))
-            self.assertEqual(allocation_seed_ownership(root, seed, source, own), [])
-            self.assertEqual(canary.read_bytes(), b'preserve')
-
-
 class BootstrapTest(unittest.TestCase):
     fresh = False
     untracked_scaffold = False
@@ -729,6 +690,45 @@ class StandardIdScaffoldBootstrapTest(unittest.TestCase):
     test_protected_seed_scope_recomputes_base_and_immutable_package = (
         BootstrapTest.test_protected_seed_scope_recomputes_base_and_immutable_package
     )
+
+    def test_generic_cache_seed_declares_no_cleanup_paths(self):
+        package = json.loads((ROOT / 'governance/package-manifest.json').read_text(encoding='utf-8'))
+        entries = [item for item in package['files'] if item['target'] == '.cache']
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(entries[0]['strategy'], 'seed')
+        seed = json.loads((ROOT / entries[0]['source']).read_text(encoding='utf-8'))
+        self.assertEqual(seed, {'schema': 'wellmanifest.cache/v1', 'entries': []})
+        manifest = json.loads((ROOT / 'governance/manifest.default.json').read_text(encoding='utf-8'))
+        self.assertNotIn('.cache', manifest['requiredFiles'])
+
+    def test_cache_seed_scope_preserves_existing_declaration_and_directory(self):
+        sys.path.insert(0, str(ROOT / 'scripts'))
+        self.addCleanup(sys.path.remove, str(ROOT / 'scripts'))
+        from create_adoption_lock import allocation_seed_ownership
+
+        source = json.loads((ROOT / 'governance/manifest.default.json').read_text(encoding='utf-8'))
+        package = json.loads((ROOT / 'governance/package-manifest.json').read_text(encoding='utf-8'))
+        seed = [entry for entry in package['files'] if entry['target'] == '.cache']
+        target = json.loads(json.dumps(source))
+        target['coordination']['workstreams']['governance']['ownedPaths'].remove('.cache')
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            own = json.loads(json.dumps(target))
+            self.assertEqual(allocation_seed_ownership(root, seed, source, own), ['.cache'])
+            self.assertIn('.cache', own['coordination']['workstreams']['governance']['ownedPaths'])
+            path = root / '.cache'
+            content = b'{"schema":"wellmanifest.cache/v1","entries":[]}\n'
+            path.write_bytes(content)
+            own = json.loads(json.dumps(target))
+            self.assertEqual(allocation_seed_ownership(root, seed, source, own), [])
+            self.assertEqual(path.read_bytes(), content)
+            path.unlink()
+            path.mkdir()
+            canary = path / 'unique-data'
+            canary.write_bytes(b'preserve')
+            own = json.loads(json.dumps(target))
+            self.assertEqual(allocation_seed_ownership(root, seed, source, own), [])
+            self.assertEqual(canary.read_bytes(), b'preserve')
 
 
 class HistoricalRefObservationTest(unittest.TestCase):

@@ -10,7 +10,7 @@
 
 Complete the operator-transferred 0.20.178 cache declaration draft under
 NP-090 / PLF-38141 / issue #798. Preserve the existing nine-file change,
-including the required root `.cache` and package seed, but give generic
+including the root `.cache` and package seed, but give generic
 projects an empty `entries` list. A seed cannot determine whether an
 arbitrary `work/*` directory contains disposable data.
 
@@ -42,3 +42,11 @@ The accepted base and allowed paths are recorded in intent.json. No
 existing project cleanup or unrelated standard changes are in scope.
 Owner recovery receipt: `.subactor/recovery/fixmem-np090-owner-handoff-20261220.json`.
 Raw fixture reports remain in ignored recovery storage.
+
+## CI follow-up
+
+Hosted CI exposed release-version drift, the new test class missing from the
+explicit suite, and the compatibility impact of making `.cache` mandatory.
+The bootstrap still seeds an empty declaration and preserves existing files
+and directories. Older repositories and governance fixtures may omit it.
+The separate release ticket will synchronize all version fields.

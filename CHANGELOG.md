@@ -1,8 +1,8 @@
 # CHANGELOG
 
-## [0.20.178] - 2026-12-19
+## [Unreleased]
 
-- Require a repository-local `.cache` declaration and ship an empty, project-owned seed so unknown data is never implicitly declared disposable. Allow the governance workstream to own a newly seeded declaration while retaining existing project ownership. [ticket-547]
+- Ship an empty repository-local `.cache` seed so unknown data is never implicitly declared disposable. Allow the governance workstream to own a newly seeded declaration while retaining existing project ownership. [ticket-547]
 
 ## [0.20.177] - 2026-12-18
 
