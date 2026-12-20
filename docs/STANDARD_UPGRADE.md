@@ -369,9 +369,10 @@ The four fields are closed. The external regular file is bounded to 1 MiB;
 `paths` contains 1–64 distinct literal file paths and must name every currently
 ignored bootstrap payload exactly once. Only root `.gitignore` exclusions
 qualify. Each parent must already exist as a real directory. Excluded parents
-are refused except for the exact legacy Subactor layout below. Wildcards,
-symlinks, arbitrary source files, nested or global ignore sources, stale base
-or digest, and uncommitted root ignore edits are refused.
+require the bounded legacy Subactor or managed GitHub/Cursor layouts described
+below. Wildcards in parent rules, symlinks, arbitrary source files, nested or
+global ignore sources, stale base or digest, and uncommitted root ignore edits
+are refused.
 Required missing seeds qualify only when separately supplied through the
 existing `--bootstrap-prerequisites-plan`. Ordinary upgrades cannot use this
 option.
@@ -384,6 +385,47 @@ Check mode is read-only. Preserve partial installer state after any installation
 failure. First native allocation still requires the exact bootstrap dirty
 digest and the usual owner and fencing checks. Later implementation belongs
 in the allocated worktree and requires independent protected publication.
+
+#### First native allocation with committed GitHub and Cursor directory ignores
+
+Legacy repositories may include `.github/` or `/.cursor/` in the committed
+root `.gitignore`. A published adopter supporting this layout admits reviewed
+managed leaves under `.github`, `.github/workflows`, `.cursor`, and
+`.cursor/rules`. When preparing the exact plan, use `git check-ignore --no-index
+--verbose -- .github/ .github/workflows/ .cursor/ .cursor/rules/` to inspect
+literal parent rules even when the directories contain tracked files. The
+plan's `paths` list contains the exact currently ignored, untracked bootstrap
+payloads. For example, with root rules excluding both editor directories and
+no existing tracked managed leaves, the list includes:
+
+```json
+{
+  "schema": "new-project.bootstrap-ignore-plan/v1",
+  "baseSha": "<current committed target HEAD>",
+  "gitignoreSha256": "<SHA-256 of exact committed root .gitignore bytes>",
+  "paths": [
+    ".github/copilot-instructions.md",
+    ".github/workflows/new-project-branch-hygiene.yml",
+    ".github/workflows/new-project-governance.yml",
+    ".cursor/rules/new-project-standard.mdc"
+  ]
+}
+```
+
+Include all other currently ignored bootstrap payloads, such as a root `.aider`
+configuration leaf, when applicable. Existing tracked payloads are excluded
+from the plan. The installer preserves root ignore bytes and appends anchored
+directory exceptions for the required parent chain, followed immediately by
+exclusions of each parent's children. Exact reviewed leaf exceptions come
+last. Existing tracked files and unrelated ignored siblings retain their Git
+status, including new siblings created later. The supported parent rules are
+literal directory exclusions and Git matching must be case-sensitive.
+The installer refuses nested `.gitignore` files in the relevant GitHub/Cursor
+parent chain because child rules could change the resulting leaf visibility.
+First-bootstrap required-check projection includes tracked workflows and the
+managed workflow payloads. Other ignored, untracked workflows remain private
+and contribute no required checks. Local `.git/info/exclude` or global rules
+excluding a managed path require separate host reconciliation. Use the same `--check` and `--upgrade` flow below.
 
 #### First native allocation with a committed `.subactor/` rule
 
