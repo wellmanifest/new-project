@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.20.178] - 2026-12-20
+
+- Permit exact managed GitHub and Cursor leaves under literal committed parent ignore rules while keeping unrelated ignored files private and tracked workflows in the required-check projection. [ticket-548]
+- Permit verified legacy scaffold first-adoption scope corrections through the existing exact receipt, owner, digest and fencing checks. [ticket-549]
+- Retire clean squash-merged worktrees only with verified terminal receipts. [ticket-539]
+- Run hosted suites once, in parallel within the measured delivery-cycle budget, and derive check fixtures from the canonical declaration. [ticket-540, ticket-541, ticket-542, ticket-543, ticket-544, ticket-545, ticket-546]
 - Ship an empty repository-local `.cache` seed so unknown data is never implicitly declared disposable. Allow the governance workstream to own a newly seeded declaration while retaining existing project ownership. [ticket-547]
 
 ## [0.20.177] - 2026-12-18
