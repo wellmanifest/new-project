@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.20.179] - 2026-12-20
+
+- Admit exact preserved terminal noncanonical legacy checkouts via opt-in external `--bootstrap-preserved-worktree-plan` (`new-project.bootstrap-preserved-worktrees-plan/v1`) bound to base HEAD, common Git dir, repository, clean tracked/index state, `dirtyDigest`, merge commit ancestry/tree parity/patch-id, and lease checks, while preserving ignored files and branch recoverability. [ticket-551]
+
 ## [0.20.178] - 2026-12-20
 
 - Permit exact managed GitHub and Cursor leaves under literal committed parent ignore rules while keeping unrelated ignored files private and tracked workflows in the required-check projection. [ticket-548]

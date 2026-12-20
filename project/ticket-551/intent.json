@@ -1,0 +1,123 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-551",
+  "summary": "Support exact preserved terminal noncanonical checkout during first native adoption",
+  "workstream": "governance",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-551/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "scripts/work_start_check.py",
+    "scripts/create_adoption_lock.py",
+    "tests/bootstrap_preserved_worktree_test.py",
+    "tests/adoption-reusable-plan.test.sh",
+    "tests/bootstrap_upgrade_receipt_test.py",
+    "docs/STANDARD_UPGRADE.md",
+    "VERSION",
+    "CHANGELOG.md",
+    "governance/manifest.default.json",
+    "governance/manifest.hub.json",
+    "packages/wellman/pyproject.toml"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "02a665282d32d634028b1ca99036c3ce07821741",
+    "targetBranch": "main",
+    "outcome": "Admit exact preserved terminal noncanonical legacy checkouts verified by an external merge-evidence plan and bound into the bootstrap receipt during first native adoption, without mutating or deleting preserved checkouts or ignored data.",
+    "nonGoals": [
+      "No legacy checkout/ref deletion, repair, ownership transfer or lease changes",
+      "No target-specific tickets or logs in the standard hub",
+      "No publication bypass or unpublished production adoption"
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 25,
+    "budgets": {
+      "maxImplementationFiles": 30,
+      "maxAffectedComponents": 3,
+      "maxPublicInterfaceChanges": 3,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Introduce opt-in external --bootstrap-preserved-worktree-plan (new-project.bootstrap-preserved-worktrees-plan/v1) verified by work_start_check.py and create_adoption_lock.py and bound into bootstrap-adoption.json; require clean tracked/index state, verified merge commit ancestry/tree parity/patch-id, no symlinks or active/unclosed leases, and preserve ignored files and branch recoverability.",
+      "components": [
+        {
+          "name": "bootstrap-observation",
+          "paths": [
+            "scripts/work_start_check.py",
+            "scripts/create_adoption_lock.py"
+          ]
+        },
+        {
+          "name": "real-git-regressions",
+          "paths": [
+            "tests/bootstrap_preserved_worktree_test.py",
+            "tests/adoption-reusable-plan.test.sh",
+            "tests/bootstrap_upgrade_receipt_test.py"
+          ]
+        },
+        {
+          "name": "published-standard-contract",
+          "paths": [
+            "docs/STANDARD_UPGRADE.md",
+            "VERSION",
+            "CHANGELOG.md",
+            "governance/manifest.default.json",
+            "governance/manifest.hub.json",
+            "packages/wellman/pyproject.toml"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [
+        "Optional --bootstrap-preserved-worktree-plan external plan on first native adoption and preservedNoncanonicalWorktrees binding in bootstrap-adoption.json"
+      ],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert through independent protected publication; no legacy state is mutated by observation."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python3 -B tests/bootstrap_preserved_worktree_test.py"
+        ],
+        "evidence": "Real first allocation preserves terminal noncanonical checkouts and ignored caches, and rejects stale, unmerged, active-leased, unknown, dirty, symlinked and canonical-bypass states."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "bash tests/adoption-reusable-plan.test.sh",
+          "python3 -B tests/bootstrap_upgrade_receipt_test.py",
+          "python3 tests/scaffold_bootstrap_test.py"
+        ],
+        "evidence": "Receipt refresh and bootstrap regression suites preserve noncanonical bindings and reject concurrent drift."
+      },
+      {
+        "criterion": "AC-03",
+        "commands": [
+          "./project/governance-check.sh --base main",
+          "bash tests/version-parity.test.sh",
+          "python3 packages/wellman/sync_bundled.py --check"
+        ],
+        "evidence": "Governance gate, version parity, bundled sync, independent OneDev/Validator publication, and read-only AlgItEx base check pass."
+      }
+    ]
+  }
+}

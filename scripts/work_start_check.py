@@ -401,8 +401,196 @@ def bootstrap_scaffold_at_head(root, head):
         raise ObservationError("Bootstrap requires an exact legacy scaffold")
 
 
-def bootstrap_preserved_worktrees(root, head):
-    """Observe canonical integrated checkouts; never retire or take over them.
+PRESERVED_NONCANONICAL_PLAN_SCHEMA = "new-project.bootstrap-preserved-worktrees-plan/v1"
+PRESERVED_NONCANONICAL_AUTHORITIES = frozenset({
+    "manual-owner-override",
+    "trusted-validator-app",
+    "trusted-human-review",
+})
+PRESERVED_NONCANONICAL_WORKTREE_RE = re.compile(r"\A\.worktrees/[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")
+CANONICAL_TICKET_WORKTREE_RE = re.compile(r"\A\.worktrees/ticket-[0-9]{3,}--[a-z0-9]+(?:-[a-z0-9]+)*\Z")
+PRESERVED_MERGED_BY_RE = re.compile(r"\A[A-Za-z0-9._:\[\]-]{1,100}\Z")
+PRESERVED_MERGED_AT_RE = re.compile(
+    r"\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?(?:Z|[+-][0-9]{2}:[0-9]{2})\Z"
+)
+MAX_PRESERVED_NONCANONICAL_CHECKOUTS = 8
+
+
+def _origin_repository(root):
+    url = git(root, "remote", "get-url", "origin", optional=True)
+    match = re.search(r"[:/]([^/:]+/[^/]+?)(?:\.git)?$", url.strip()) if url else None
+    repo = match.group(1) if match else None
+    if not repo or not REPOSITORY_REF.fullmatch(repo):
+        raise ObservationError("Bootstrap preserved noncanonical worktree requires an authoritative origin repository")
+    return repo
+
+
+def _range_patch_id_all_paths(root, base_sha, head_sha):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env["GIT_OPTIONAL_LOCKS"] = "0"
+    env["GIT_NO_REPLACE_OBJECTS"] = "1"
+    env["GIT_NO_LAZY_FETCH"] = "1"
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    try:
+        diff = subprocess.run(
+            ["git", "-C", str(root), "diff", "--no-ext-diff", "--binary", "--full-index",
+             base_sha, head_sha, "--"],
+            env=env, capture_output=True, timeout=20,
+        )
+        if diff.returncode or not diff.stdout:
+            return None
+        identified = subprocess.run(
+            ["git", "patch-id", "--stable"],
+            input=diff.stdout, env=env, capture_output=True, timeout=20,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        raise ObservationError("Git patch observation unavailable") from error
+    if identified.returncode:
+        return None
+    fields = identified.stdout.decode("utf-8", "strict").split()
+    if len(fields) >= 2 and re.fullmatch(r"[0-9a-f]{40}", fields[0]):
+        return fields[0]
+    return None
+
+
+def _noncanonical_commit_integrated(root, head, sha, merge_sha):
+    if sha == head:
+        return False
+    if (git(root, "rev-parse", "--verify", "--quiet", f"{merge_sha}^{{commit}}", optional=True) or "").strip() != merge_sha:
+        return False
+    head_mb = git(root, "merge-base", head, merge_sha, optional=True)
+    if not head_mb or head_mb.strip() != merge_sha:
+        return False
+    direct_mb = git(root, "merge-base", merge_sha, sha, optional=True)
+    if direct_mb and direct_mb.strip() == sha:
+        return True
+    ancestor = (direct_mb or "").strip()
+    if not ancestor or ancestor in {sha, merge_sha}:
+        return False
+    if git(root, "rev-parse", f"{sha}^{{tree}}").strip() == git(root, "rev-parse", f"{ancestor}^{{tree}}").strip():
+        return False
+    if git(root, "rev-parse", f"{sha}^{{tree}}").strip() == git(root, "rev-parse", f"{merge_sha}^{{tree}}").strip():
+        return True
+    parents = git(root, "show", "-s", "--format=%P", merge_sha).split()
+    if len(parents) == 1:
+        original_id = _range_patch_id_all_paths(root, ancestor, sha)
+        merged_id = _range_patch_id_all_paths(root, parents[0], merge_sha)
+        if original_id is not None and original_id == merged_id:
+            return True
+    return False
+
+
+def _check_noncanonical_leases(root, branch, worktree_name):
+    leases = root / ".subactor/leases"
+    if leases.is_symlink() or (leases.exists() and not leases.is_dir()):
+        raise ObservationError("Bootstrap lease observation unavailable")
+    for path in sorted(leases.glob("*.json")):
+        lease = read_json(path)
+        if not isinstance(lease, dict):
+            raise ObservationError("Bootstrap lease observation unavailable")
+        if lease.get("branchRef") != branch and lease.get("worktreeId") != worktree_name:
+            continue
+        try:
+            expiry = datetime.fromisoformat(lease["expiresAt"].replace("Z", "+00:00"))
+            if expiry.tzinfo is None:
+                raise ValueError("unbound expiry")
+        except (KeyError, TypeError, ValueError, AttributeError) as error:
+            raise ObservationError("Bootstrap lease expiry unavailable") from error
+        if lease.get("phase") not in FREE_LEASE_PHASES or expiry > datetime.now(timezone.utc):
+            raise ObservationError("Bootstrap preserved noncanonical worktree retains an active or unclosed lease")
+
+
+def normalize_preserved_noncanonical_spec(spec, *, require_plan_sha=True):
+    if not isinstance(spec, dict):
+        raise ObservationError("Bootstrap preserved noncanonical spec must be an object")
+    expected_keys = ({"schema", "repository", "planSha256", "checkouts"} if require_plan_sha
+                     else {"schema", "repository", "checkouts"})
+    if set(spec) != expected_keys or spec.get("schema") != PRESERVED_NONCANONICAL_PLAN_SCHEMA:
+        raise ObservationError("Bootstrap preserved noncanonical schema or keys are invalid")
+    repo = spec.get("repository")
+    if not isinstance(repo, str) or not REPOSITORY_REF.fullmatch(repo):
+        raise ObservationError("Bootstrap preserved noncanonical repository is invalid")
+    if require_plan_sha:
+        plan_sha = spec.get("planSha256")
+        if not isinstance(plan_sha, str) or re.fullmatch(r"[0-9a-f]{64}", plan_sha) is None:
+            raise ObservationError("Bootstrap preserved noncanonical plan digest is invalid")
+    checkouts = spec.get("checkouts")
+    if (not isinstance(checkouts, list)
+            or not 1 <= len(checkouts) <= MAX_PRESERVED_NONCANONICAL_CHECKOUTS):
+        raise ObservationError("Bootstrap preserved noncanonical checkouts count is invalid")
+    seen_paths = set()
+    seen_branches = set()
+    normalized_entries = []
+    for entry in checkouts:
+        if (not isinstance(entry, dict)
+                or set(entry) != {"worktreePath", "branch", "headSha", "dirtyDigest", "mergeEvidence"}):
+            raise ObservationError("Bootstrap preserved noncanonical checkout fields are invalid")
+        worktree_path = entry["worktreePath"]
+        branch = entry["branch"]
+        head_sha = entry["headSha"]
+        dirty_digest = entry["dirtyDigest"]
+        evidence = entry["mergeEvidence"]
+        if (not isinstance(worktree_path, str)
+                or not PRESERVED_NONCANONICAL_WORKTREE_RE.fullmatch(worktree_path)
+                or CANONICAL_TICKET_WORKTREE_RE.fullmatch(worktree_path)):
+            raise ObservationError("Bootstrap preserved noncanonical worktreePath is invalid")
+        if (not isinstance(branch, str) or not branch.startswith("refs/heads/")
+                or branch.startswith("refs/heads/ticket/")
+                or any(c.isspace() or ord(c) < 32 for c in branch)):
+            raise ObservationError("Bootstrap preserved noncanonical branch is invalid")
+        if (not isinstance(head_sha, str) or re.fullmatch(r"[0-9a-f]{40}", head_sha) is None
+                or not isinstance(dirty_digest, str) or re.fullmatch(r"[0-9a-f]{64}", dirty_digest) is None):
+            raise ObservationError("Bootstrap preserved noncanonical headSha or dirtyDigest is invalid")
+        if (not isinstance(evidence, dict)
+                or set(evidence) != {"pullRequest", "mergeCommitSha", "mergedBy", "mergedAt", "authority"}):
+            raise ObservationError("Bootstrap preserved noncanonical mergeEvidence fields are invalid")
+        pr = evidence["pullRequest"]
+        merge_sha = evidence["mergeCommitSha"]
+        merged_by = evidence["mergedBy"]
+        merged_at = evidence["mergedAt"]
+        authority = evidence["authority"]
+        if type(pr) is not int or pr <= 0:
+            raise ObservationError("Bootstrap preserved noncanonical pullRequest must be a positive integer")
+        if not isinstance(merge_sha, str) or re.fullmatch(r"[0-9a-f]{40}", merge_sha) is None:
+            raise ObservationError("Bootstrap preserved noncanonical mergeCommitSha is invalid")
+        if not isinstance(merged_by, str) or not PRESERVED_MERGED_BY_RE.fullmatch(merged_by):
+            raise ObservationError("Bootstrap preserved noncanonical mergedBy is invalid")
+        if not isinstance(merged_at, str) or not PRESERVED_MERGED_AT_RE.fullmatch(merged_at):
+            raise ObservationError("Bootstrap preserved noncanonical mergedAt is invalid")
+        try:
+            parsed_at = datetime.fromisoformat(merged_at.replace("Z", "+00:00"))
+        except ValueError as error:
+            raise ObservationError("Bootstrap preserved noncanonical mergedAt is invalid") from error
+        if parsed_at.tzinfo is None:
+            raise ObservationError("Bootstrap preserved noncanonical mergedAt requires timezone")
+        if not isinstance(authority, str) or authority not in PRESERVED_NONCANONICAL_AUTHORITIES:
+            raise ObservationError("Bootstrap preserved noncanonical merge authority is invalid")
+        if worktree_path in seen_paths or branch in seen_branches:
+            raise ObservationError("Bootstrap preserved noncanonical checkout declares duplicate path or branch")
+        seen_paths.add(worktree_path)
+        seen_branches.add(branch)
+        normalized_entries.append({
+            "worktreePath": worktree_path,
+            "branch": branch,
+            "headSha": head_sha,
+            "dirtyDigest": dirty_digest,
+            "mergeEvidence": {
+                "pullRequest": pr,
+                "mergeCommitSha": merge_sha,
+                "mergedBy": merged_by,
+                "mergedAt": merged_at,
+                "authority": authority,
+            },
+        })
+    normalized_entries.sort(key=lambda item: item["worktreePath"])
+    result = {"schema": PRESERVED_NONCANONICAL_PLAN_SCHEMA, "repository": repo, "checkouts": normalized_entries}
+    if require_plan_sha:
+        result["planSha256"] = spec["planSha256"]
+    return result
+
+
+def bootstrap_preserved_worktrees(root, head, *, preserved_noncanonical=None):
+    """Observe canonical integrated and verified terminal noncanonical checkouts; never retire or take over them.
 
     The existing historical-ref lease check remains independently required.
     Callers compare repeated observations; cleanliness is not writer authority.
@@ -411,43 +599,100 @@ def bootstrap_preserved_worktrees(root, head):
     if Path(inventory[0]["worktree"]) != root:
         raise ObservationError("Bootstrap requires the registered primary checkout")
     common = git(root, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()
+    by_path = {}
+    matched = set()
+    if preserved_noncanonical is not None:
+        spec = normalize_preserved_noncanonical_spec(preserved_noncanonical)
+        if git(root, "rev-parse", "--is-shallow-repository").strip() != "false":
+            raise ObservationError("Bootstrap history is incomplete")
+        if _origin_repository(root) != spec["repository"]:
+            raise ObservationError("Bootstrap preserved noncanonical repository mismatch")
+        primary_branch = (git(root, "symbolic-ref", "--quiet", "HEAD", optional=True) or "").strip()
+        if primary_branch and any(entry["branch"] == primary_branch for entry in spec["checkouts"]):
+            raise ObservationError("Bootstrap preserved noncanonical branch cannot match primary branch")
+        by_path = {str(root / entry["worktreePath"]): entry for entry in spec["checkouts"]}
     observed = []
     for item in inventory[1:]:
         branch = item.get("branch", "")
         match = re.fullmatch(r"refs/heads/ticket/([0-9]{3,})-([a-z0-9]+(?:-[a-z0-9]+)*)", branch)
-        path = Path(item["worktree"])
-        if (not match or set(item) != {"worktree", "HEAD", "branch"}
-                or path != root / ".worktrees" / f"ticket-{match[1]}--{match[2]}"
-                or any(p.is_symlink() for p in (path, *path.parents))
-                or not path.is_dir()):
+        if match:
+            path = Path(item["worktree"])
+            if (set(item) != {"worktree", "HEAD", "branch"}
+                    or path != root / ".worktrees" / f"ticket-{match[1]}--{match[2]}"
+                    or any(p.is_symlink() for p in (path, *path.parents))
+                    or not path.is_dir()):
+                raise ObservationError("Bootstrap worktree is not a preserved canonical checkout")
+            sha = git(path, "rev-parse", "HEAD").strip()
+            if (sha != item["HEAD"] or sha == head
+                    or git(root, "merge-base", head, sha).strip() != sha
+                    or git(root, "rev-parse", branch).strip() != sha
+                    or git(path, "symbolic-ref", "HEAD").strip() != branch
+                    or Path(git(path, "rev-parse", "--show-toplevel").strip()) != path
+                    or git(path, "rev-parse", "--path-format=absolute", "--git-common-dir").strip() != common):
+                raise ObservationError("Bootstrap worktree bindings are not strictly integrated")
+            # Non-default index flags and ignored submodules must not hide changes.
+            flags = git(path, "ls-files", "-v", "-z").split("\0")
+            if (any(field and field[0] != "H" for field in flags)
+                    or git(path, "status", "--porcelain=v1", "--untracked-files=all",
+                           "--ignore-submodules=none")):
+                raise ObservationError("Bootstrap preserved worktree is not observably clean")
+            _, checksum, dirty = dirty_observation(path)
+            if dirty:
+                raise ObservationError("Bootstrap preserved worktree changed during observation")
+            observed.append({"registration": item, "dirtyDigest": checksum})
+        elif preserved_noncanonical is not None and item.get("worktree") in by_path:
+            entry = by_path[item["worktree"]]
+            path = root / entry["worktreePath"]
+            if (set(item) != {"worktree", "HEAD", "branch"}
+                    or Path(item["worktree"]) != path
+                    or item["branch"] != entry["branch"]
+                    or git(root, "check-ref-format", entry["branch"], optional=True) is None
+                    or any(p.is_symlink() for p in (path, *path.parents))
+                    or not path.is_dir()):
+                raise ObservationError("Bootstrap preserved noncanonical worktree layout is invalid")
+            sha = git(path, "rev-parse", "HEAD").strip()
+            if (sha != item["HEAD"] or sha != entry["headSha"]
+                    or git(root, "rev-parse", entry["branch"]).strip() != sha
+                    or git(path, "symbolic-ref", "HEAD").strip() != entry["branch"]
+                    or Path(git(path, "rev-parse", "--show-toplevel").strip()) != path
+                    or git(path, "rev-parse", "--path-format=absolute", "--git-common-dir").strip() != common):
+                raise ObservationError("Bootstrap preserved noncanonical worktree bindings do not match")
+            if not _noncanonical_commit_integrated(root, head, sha, entry["mergeEvidence"]["mergeCommitSha"]):
+                raise ObservationError("Bootstrap preserved noncanonical worktree commit is not verified merged")
+            _check_noncanonical_leases(root, entry["branch"], path.name)
+            flags = git(path, "ls-files", "-v", "-z").split("\0")
+            if (any(field and field[0] != "H" for field in flags)
+                    or git(path, "status", "--porcelain=v1", "--untracked-files=all",
+                           "--ignore-submodules=none")):
+                raise ObservationError("Bootstrap preserved noncanonical worktree is not observably clean")
+            _, checksum, dirty = dirty_observation(path)
+            if dirty or checksum != entry["dirtyDigest"]:
+                raise ObservationError("Bootstrap preserved noncanonical worktree changed or digest mismatches")
+            matched.add(item["worktree"])
+            observed.append({"registration": item, "dirtyDigest": checksum, "noncanonical": entry})
+        else:
             raise ObservationError("Bootstrap worktree is not a preserved canonical checkout")
-        sha = git(path, "rev-parse", "HEAD").strip()
-        if (sha != item["HEAD"] or sha == head
-                or git(root, "merge-base", head, sha).strip() != sha
-                or git(root, "rev-parse", branch).strip() != sha
-                or git(path, "symbolic-ref", "HEAD").strip() != branch
-                or Path(git(path, "rev-parse", "--show-toplevel").strip()) != path
-                or git(path, "rev-parse", "--path-format=absolute", "--git-common-dir").strip() != common):
-            raise ObservationError("Bootstrap worktree bindings are not strictly integrated")
-        # Non-default index flags and ignored submodules must not hide changes.
-        flags = git(path, "ls-files", "-v", "-z").split("\0")
-        if (any(field and field[0] != "H" for field in flags)
-                or git(path, "status", "--porcelain=v1", "--untracked-files=all",
-                       "--ignore-submodules=none")):
-            raise ObservationError("Bootstrap preserved worktree is not observably clean")
-        _, checksum, dirty = dirty_observation(path)
-        if dirty:
-            raise ObservationError("Bootstrap preserved worktree changed during observation")
-        observed.append({"registration": item, "dirtyDigest": checksum})
+    if preserved_noncanonical is not None and matched != set(by_path):
+        raise ObservationError("Bootstrap preserved noncanonical worktree registration is missing or moved")
     return {"inventory": inventory, "preserved": observed}
 
 
 def validate_bootstrap_receipt(root, receipt, head, common):
-    if (receipt.get("schema") != "new-project.bootstrap-adoption/v1"
+    required = {
+        "schema", "baseSha", "commonGitDir", "sourceRevision", "files",
+        "grantsWriterAuthority", "grantsPublicationAuthority",
+    }
+    optional = {"bootstrapKind", "preservedNoncanonicalWorktrees"}
+    if (not isinstance(receipt, dict)
+            or not required.issubset(receipt)
+            or set(receipt) - required - optional
+            or receipt.get("schema") != "new-project.bootstrap-adoption/v1"
             or receipt.get("baseSha") != head or receipt.get("commonGitDir") != common
             or receipt.get("grantsWriterAuthority") is not False
             or receipt.get("grantsPublicationAuthority") is not False):
         raise ObservationError("Bootstrap receipt bindings are invalid")
+    if "preservedNoncanonicalWorktrees" in receipt:
+        normalize_preserved_noncanonical_spec(receipt["preservedNoncanonicalWorktrees"])
     kind = receipt.get("bootstrapKind", "legacy-scaffold")
     if kind == "fresh":
         for name in ("manifest.json", "manifest.lock.json", "manifest.base.json", "package-manifest.json"):
@@ -509,7 +754,10 @@ def bootstrap_owned_paths(root, manifest, expected_digest):
     if high_water.exists() or high_water.is_symlink():
         raise ObservationError("Bootstrap acknowledgement is first-allocation only")
     historical_refs = bootstrap_historical_refs(root, head)
-    preserved_worktrees = bootstrap_preserved_worktrees(root, head)
+    preserved_noncanonical = receipt.get("preservedNoncanonicalWorktrees")
+    preserved_worktrees = bootstrap_preserved_worktrees(
+        root, head, preserved_noncanonical=preserved_noncanonical,
+    )
     # Both routes preserve exact committed historical carriers; the allocator
     # reserves the new identity above their high-water IDs.
     unchanged_committed_legacy_carriers(root, head)
@@ -518,7 +766,9 @@ def bootstrap_owned_paths(root, manifest, expected_digest):
     verify_bootstrap_files(root, files, managed)
     if (git(root, "rev-parse", "HEAD").strip() != head
             or bootstrap_historical_refs(root, head) != historical_refs
-            or bootstrap_preserved_worktrees(root, head) != preserved_worktrees
+            or bootstrap_preserved_worktrees(
+                root, head, preserved_noncanonical=preserved_noncanonical,
+            ) != preserved_worktrees
             or high_water.exists() or high_water.is_symlink()):
         raise ObservationError("Bootstrap allocation state changed during observation")
     _, final_digest, final_dirty = dirty_observation(root)
@@ -1412,6 +1662,24 @@ def inspect(root, workstream, requested_paths=(), ticket=None, storage=None,
         raise ObservationError("Bootstrap acknowledgement requires file allocation")
     bootstrap_owned = (bootstrap_owned_paths(primary, manifest, bootstrap_adoption_digest)
                        if bootstrap_adoption_digest else set())
+    verified_noncanonical = {}
+    if bootstrap_adoption_digest:
+        receipt_path = primary / ".subactor/receipts/bootstrap-adoption.json"
+        if any(p.is_symlink() for p in (receipt_path, *receipt_path.parents)):
+            raise ObservationError("Symlinked bootstrap receipt")
+        receipt_doc = read_json(receipt_path)
+        if (receipt_doc.get("baseSha") != git(primary, "rev-parse", "HEAD").strip()
+                or receipt_doc.get("commonGitDir") != git(
+                    primary, "rev-parse", "--path-format=absolute", "--git-common-dir",
+                ).strip()):
+            raise ObservationError("Bootstrap receipt bindings are invalid")
+        preserved_spec = receipt_doc.get("preservedNoncanonicalWorktrees")
+        if preserved_spec is not None:
+            normalized_preserved = normalize_preserved_noncanonical_spec(preserved_spec)
+            verified_noncanonical = {
+                str((primary / item["worktreePath"]).resolve()): item
+                for item in normalized_preserved["checkouts"]
+            }
     database = primary_database(root) if mode == "sqlite" else None
     records = {item["ticket"]: item for item in load_input(root, database=database)} if database and database.exists() else {}
     entries = []
@@ -1604,6 +1872,14 @@ def inspect(root, workstream, requested_paths=(), ticket=None, storage=None,
             continue
         if preserved_evidence(Path(entry["path"]), primary):
             continue
+        if bootstrap_adoption_digest and entry["path"] in verified_noncanonical:
+            spec_entry = verified_noncanonical[entry["path"]]
+            merge_sha = spec_entry["mergeEvidence"]["mergeCommitSha"]
+            if (not entry["dirtyPaths"] and not entry["allDirtyPaths"]
+                    and entry["headSha"] == spec_entry["headSha"]
+                    and entry["branch"] == spec_entry["branch"]
+                    and (git(root, "merge-base", target_sha, merge_sha, optional=True) or "").strip() == merge_sha):
+                continue
         contribution = changes(root, comparison_sha, entry["headSha"])
         pending_paths = [p for p in entry["dirtyPaths"]
                          if not (Path(entry["path"]) == primary and p in bootstrap_owned)]

@@ -2266,9 +2266,74 @@ def validate_wellman_scaffold(target_root: Path, files: list[dict[str, object]])
 BOOTSTRAP_RECEIPT = ".subactor/receipts/bootstrap-adoption.json"
 
 
+def _load_work_start_check():
+    scripts_dir = str(Path(__file__).resolve().parent)
+    path = Path(__file__).resolve().with_name("work_start_check.py")
+    spec = importlib.util.spec_from_file_location("_create_adoption_work_start_check", path)
+    if spec is None or spec.loader is None:
+        raise SystemExit("cannot load work_start_check")
+    module = importlib.util.module_from_spec(spec)
+    inserted = scripts_dir not in sys.path
+    if inserted:
+        sys.path.insert(0, scripts_dir)
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        if inserted and scripts_dir in sys.path:
+            sys.path.remove(scripts_dir)
+    return module
+
+
+def bootstrap_preserved_worktrees_plan(target_root: Path, external: Path) -> tuple[dict[str, object], bytes]:
+    """Verify an external terminal noncanonical checkout plan without mutating target checkouts."""
+    resolved_target = target_root.resolve()
+    resolved_external = external.resolve()
+    if resolved_external == resolved_target or resolved_target in resolved_external.parents:
+        raise SystemExit("bootstrap preserved worktree plan must be external")
+    raw = _bootstrap_plan_bytes(external, label="bootstrap preserved worktree")
+    try:
+        plan = json.loads(raw, object_pairs_hook=_unique_json_pairs)
+    except (ValueError, UnicodeDecodeError, RecursionError, _PackagingError) as error:
+        raise SystemExit("invalid bootstrap preserved worktree plan JSON") from error
+    checker = _load_work_start_check()
+    expected_keys = {
+        "schema", "baseSha", "commonGitDir", "repository", "checkouts",
+        "grantsWriterAuthority", "grantsPublicationAuthority",
+    }
+    if (not isinstance(plan, dict)
+            or set(plan) != expected_keys
+            or plan.get("schema") != checker.PRESERVED_NONCANONICAL_PLAN_SCHEMA
+            or plan.get("grantsWriterAuthority") is not False
+            or plan.get("grantsPublicationAuthority") is not False
+            or not isinstance(plan.get("baseSha"), str)
+            or re.fullmatch(r"[0-9a-f]{40}", plan["baseSha"]) is None
+            or not isinstance(plan.get("commonGitDir"), str)
+            or not plan["commonGitDir"]):
+        raise SystemExit("unsupported bootstrap preserved worktree plan shape")
+    head = os.fsdecode(plan_git(target_root, "rev-parse", "HEAD")).strip()
+    common = os.fsdecode(
+        plan_git(target_root, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    ).strip()
+    if head != plan["baseSha"] or common != plan["commonGitDir"]:
+        raise SystemExit("bootstrap preserved worktree plan clone or HEAD changed")
+    receipt_block = {
+        "schema": plan["schema"],
+        "repository": plan["repository"],
+        "planSha256": hashlib.sha256(raw).hexdigest(),
+        "checkouts": plan["checkouts"],
+    }
+    try:
+        normalized = checker.normalize_preserved_noncanonical_spec(receipt_block)
+        checker.bootstrap_preserved_worktrees(target_root, head, preserved_noncanonical=normalized)
+    except checker.ObservationError as error:
+        raise SystemExit(str(error)) from error
+    return normalized, raw
+
+
 def bootstrap_refresh_observation(root: Path, names: set[str]) -> tuple[dict, dict]:
     """Observe the original, never-allocated clone; acquire no authority."""
-    from work_start_check import (bootstrap_historical_refs, bootstrap_scaffold_at_head,
+    from work_start_check import (ObservationError, bootstrap_historical_refs,
+                                 bootstrap_scaffold_at_head,
                                  bootstrap_preserved_worktrees, unchanged_committed_legacy_carriers)
 
     receipt_path = plan_path(root, BOOTSTRAP_RECEIPT)
@@ -2280,7 +2345,7 @@ def bootstrap_refresh_observation(root: Path, names: set[str]) -> tuple[dict, di
     required = {"schema", "baseSha", "commonGitDir", "sourceRevision", "files",
                 "grantsWriterAuthority", "grantsPublicationAuthority"}
     if (not isinstance(receipt, dict) or not required.issubset(receipt)
-            or set(receipt) - required - {"bootstrapKind"}
+            or set(receipt) - required - {"bootstrapKind", "preservedNoncanonicalWorktrees"}
             or receipt["schema"] != "new-project.bootstrap-adoption/v1"
             or receipt["grantsWriterAuthority"] is not False
             or receipt["grantsPublicationAuthority"] is not False
@@ -2311,7 +2376,12 @@ def bootstrap_refresh_observation(root: Path, names: set[str]) -> tuple[dict, di
     else:
         raise SystemExit("unknown bootstrap kind")
     observation["historicalRefs"] = bootstrap_historical_refs(root, observation["head"])
-    observation["preservedWorktrees"] = bootstrap_preserved_worktrees(root, observation["head"])
+    try:
+        observation["preservedWorktrees"] = bootstrap_preserved_worktrees(
+            root, observation["head"], preserved_noncanonical=receipt.get("preservedNoncanonicalWorktrees"),
+        )
+    except ObservationError as error:
+        raise SystemExit(str(error)) from error
     return receipt, observation
 
 
@@ -2401,6 +2471,8 @@ def _main(argv: list[str] | None = None, *, _upgrade_ownership: dict | None = No
                         help="External exact-base/digest plan for missing required target seed files")
     parser.add_argument("--bootstrap-ignore-plan", type=Path,
                         help="External exact-base/root-ignore digest plan for excluded bootstrap file leaves")
+    parser.add_argument("--bootstrap-preserved-worktree-plan", type=Path,
+                        help="External exact-base/merge-evidence plan for clean terminal noncanonical checkouts")
     parser.add_argument(
         "--check",
         action="store_true",
@@ -2418,7 +2490,8 @@ def _main(argv: list[str] | None = None, *, _upgrade_ownership: dict | None = No
             or args.allow_unpublished_for_testing or args.allocation_plan
             or args.bootstrap_native_adoption or args.migrate_wellman_scaffold
             or args.bootstrap_reusable_plan or args.bootstrap_ownership_plan
-            or args.bootstrap_prerequisites_plan or args.bootstrap_ignore_plan or args.upgrade_ownership_plan
+            or args.bootstrap_prerequisites_plan or args.bootstrap_ignore_plan
+            or args.bootstrap_preserved_worktree_plan or args.upgrade_ownership_plan
             or _upgrade_ownership is not None):
         parser.error("bootstrap receipt refresh requires --check or --upgrade alone with a published installation")
 
@@ -2430,7 +2503,7 @@ def _main(argv: list[str] | None = None, *, _upgrade_ownership: dict | None = No
     if args.allocation_plan and (not args.check or args.allow_unpublished_for_testing
             or args.bootstrap_native_adoption or args.migrate_wellman_scaffold
             or args.bootstrap_reusable_plan or args.bootstrap_ownership_plan or args.bootstrap_prerequisites_plan
-            or args.bootstrap_ignore_plan):
+            or args.bootstrap_ignore_plan or args.bootstrap_preserved_worktree_plan):
         parser.error("--allocation-plan requires --check and a published native upgrade")
 
     if args.check and args.upgrade:
@@ -2447,6 +2520,8 @@ def _main(argv: list[str] | None = None, *, _upgrade_ownership: dict | None = No
         parser.error("a prerequisite seed plan requires explicit first bootstrap or scaffold migration")
     if args.bootstrap_ignore_plan and not (args.bootstrap_native_adoption or args.migrate_wellman_scaffold):
         parser.error("an ignore plan requires explicit first bootstrap or scaffold migration")
+    if args.bootstrap_preserved_worktree_plan and not (args.bootstrap_native_adoption or args.migrate_wellman_scaffold):
+        parser.error("a preserved noncanonical worktree plan requires explicit first bootstrap or scaffold migration")
 
     if re.fullmatch(r"[0-9a-f]{40}", args.source_revision) is None:
         parser.error("--source-revision must be a full lowercase 40-character commit SHA")
@@ -2505,6 +2580,7 @@ def _main(argv: list[str] | None = None, *, _upgrade_ownership: dict | None = No
         refresh_names = {str(item["target"]) for item in files} | {".governance/manifest.lock.json", ".gitignore"}
         refresh_receipt, refresh_before = bootstrap_refresh_observation(target_root, refresh_names)
     plan_before = None
+
     if args.allocation_plan:
         if Path(__file__).read_bytes() != git_bytes(standard_root, args.source_revision, "scripts/create_adoption_lock.py"):
             raise SystemExit("plan exporter differs from the immutable source package")
@@ -2684,6 +2760,21 @@ def _main(argv: list[str] | None = None, *, _upgrade_ownership: dict | None = No
         print("refreshed bootstrap receipt; no writer or publication authority")
         return 0
 
+    preserved_noncanonical = None
+    preserved_plan_raw = None
+    if args.bootstrap_preserved_worktree_plan:
+        preserved_noncanonical, preserved_plan_raw = bootstrap_preserved_worktrees_plan(
+            target_root, args.bootstrap_preserved_worktree_plan,
+        )
+        for checkout in preserved_noncanonical["checkouts"]:
+            evidence = checkout["mergeEvidence"]
+            print(
+                f'PLANNED preserved terminal noncanonical checkout {checkout["worktreePath"]} '
+                f'({checkout["branch"]} @ {checkout["headSha"]}, merged by {evidence["mergedBy"]} '
+                f'via {evidence["mergeCommitSha"]}, authority={evidence["authority"]}); '
+                f'preserved without mutation, no writer or publication authority'
+            )
+
     if args.allocation_plan:
         if missing_prerequisites:
             raise SystemExit("adoption allocation requires all target prerequisites")
@@ -2743,6 +2834,10 @@ def _main(argv: list[str] | None = None, *, _upgrade_ownership: dict | None = No
         original_payloads = {**payloads, ".gitignore": worktree_ignore_payload(target_root)}
         if bootstrap_ignore_payload(target_root, original_payloads, args.bootstrap_ignore_plan) != (ignore_projection, ignore_plan):
             raise SystemExit("bootstrap ignore plan changed before writes")
+    if preserved_noncanonical is not None:
+        if bootstrap_preserved_worktrees_plan(target_root, args.bootstrap_preserved_worktree_plan) != (
+                preserved_noncanonical, preserved_plan_raw):
+            raise SystemExit("bootstrap preserved worktree plan changed before writes")
     if prerequisite_seeds:
         without_seeds = {name: data for name, data in payloads.items() if name not in prerequisite_seeds}
         if bootstrap_prerequisite_payloads(target_root, manifest, without_seeds,
@@ -2783,7 +2878,7 @@ def _main(argv: list[str] | None = None, *, _upgrade_ownership: dict | None = No
             common = subprocess.check_output(
                 ["git", "-C", str(target_root), "rev-parse", "--path-format=absolute",
                  "--git-common-dir"], text=True).strip()
-            atomic_write(receipt, (json.dumps({
+            receipt_payload = {
                 "schema": "new-project.bootstrap-adoption/v1",
                 "baseSha": result.stdout.strip(), "commonGitDir": common,
                 "sourceRevision": args.source_revision,
@@ -2791,7 +2886,10 @@ def _main(argv: list[str] | None = None, *, _upgrade_ownership: dict | None = No
                 "files": {rel: hashlib.sha256(data).hexdigest()
                           for rel, data in sorted(owned.items())},
                 "grantsWriterAuthority": False, "grantsPublicationAuthority": False,
-            }, indent=2, sort_keys=True) + "\n").encode())
+            }
+            if preserved_noncanonical is not None:
+                receipt_payload["preservedNoncanonicalWorktrees"] = preserved_noncanonical
+            atomic_write(receipt, (json.dumps(receipt_payload, indent=2, sort_keys=True) + "\n").encode())
     agent_hosts_script = target_root / "scripts/install-agent-hosts.sh"
     if agent_hosts_script.is_file() and (target_root / ".git").exists():
         try:

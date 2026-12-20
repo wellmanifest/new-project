@@ -267,6 +267,67 @@ modes are refused. Unrecorded changes overlapping the requested scope still
 block admission; unrelated changes remain preserved. All WIP, branch, lease,
 full product validation and independent protected publication gates remain.
 
+### Preserved terminal noncanonical checkouts on first bootstrap (0.20.179)
+
+Repositories adopting native governance for the first time may retain an exact
+historical linked worktree whose branch does not follow `.worktrees/ticket-NNN--slug`
+and `refs/heads/ticket/NNN-slug`, after its pull request has already landed on
+the target base (including squash-merged manual-owner overrides). Default
+first-adoption admission still refuses undeclared noncanonical checkouts.
+
+An authorized bootstrap owner may supply an external regular JSON file via
+`--bootstrap-preserved-worktree-plan /absolute/external/plan.json` together with
+`--bootstrap-native-adoption` or `--migrate-wellman-scaffold`:
+
+```json
+{
+  "schema": "new-project.bootstrap-preserved-worktrees-plan/v1",
+  "baseSha": "<current committed target HEAD: 40 lowercase hex chars>",
+  "commonGitDir": "<absolute git-common-dir of the target clone>",
+  "repository": "<OWNER/NAME matching origin>",
+  "grantsWriterAuthority": false,
+  "grantsPublicationAuthority": false,
+  "checkouts": [
+    {
+      "worktreePath": ".worktrees/<legacy-name>",
+      "branch": "refs/heads/<legacy-branch>",
+      "headSha": "<legacy checkout HEAD: 40 lowercase hex chars>",
+      "dirtyDigest": "<exact clean dirty_observation digest: 64 hex chars>",
+      "mergeEvidence": {
+        "pullRequest": 18,
+        "mergeCommitSha": "<integrated merge/squash commit on baseSha>",
+        "mergedBy": "<authenticated merger actor>",
+        "mergedAt": "2026-12-15T22:14:58Z",
+        "authority": "manual-owner-override"
+      }
+    }
+  ]
+}
+```
+
+The external schema is closed (`1..8` checkouts; `authority` in
+`manual-owner-override`, `trusted-validator-app`, or `trusted-human-review`).
+Review with `--check` before applying with `--upgrade`; ordinary upgrades,
+`--allocation-plan`, and `--refresh-bootstrap-receipt` refuse this flag. Every
+declared checkout must be a real, unlocked, non-detached, non-symlinked
+worktree registered under `.worktrees/` matching the declared `HEAD`, branch,
+`commonGitDir`, clean tracked/index state (`ls-files -v` `H`-only and clean
+`git status`), exact `dirtyDigest`, and absent or `released`/expired leases.
+Ignored files (such as `.pytest_cache/` or `__pycache__/`) and local refs are
+never modified or deleted.
+
+Merge verification requires `mergeCommitSha` to be a verified ancestor of
+`baseSha`, excludes `headSha == baseSha`, and proves integration via either direct
+commit ancestry, exact tree parity (`headSha^{tree} == mergeCommitSha^{tree}` with
+a non-empty diff from the merge-base), or matching single-parent squash range
+`patch-id`. The installer binds `preservedNoncanonicalWorktrees` (including
+`planSha256`) into `.subactor/receipts/bootstrap-adoption.json`, re-verifies the
+plan before writing, and re-checks identical observations before and after
+first allocation. Symlinks, dirty/hidden-index checkouts, undeclared extra
+worktrees, unmerged commits, active or unclosed leases, moved `HEAD`, canonical
+`ticket/` branch spoofing, and concurrent TOCTOU drift all fail closed. The
+plan and receipt grant neither writer nor publication authority.
+
 ### Refresh after an upgrade before the first allocation (0.20.150)
 
 An ordinary `--upgrade` deliberately leaves the bootstrap ownership receipt
