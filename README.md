@@ -19,6 +19,7 @@ Dokumentacja: [indeks](docs/README.md) oraz [walidacja ticketów z SQLite](docs/
 
 ```text
 DOCELOWE REPOZYTORIUM SYSTEMU X (Root)
+├── .cache                       <-- (Deklaracja ścieżek tymczasowych wellmanifest.cache/v1)
 ├── .env.example                 <-- (Szablon konfiguracji: DEFAULT_AGENT)
 ├── .env                         <-- (Lokalna konfiguracja uaktualniona z .env.example)
 ├── README.md                    <-- (Główne Menu Całego Projektu)
