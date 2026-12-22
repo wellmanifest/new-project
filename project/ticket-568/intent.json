@@ -1,0 +1,105 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-568",
+  "summary": "Autonomy: add a required-checks drift runbook and pre-merge detection across declaration, registry, workflow, and ruleset",
+  "workstream": "governance",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P2",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-568/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "scripts/check_required_checks.py",
+    "packages/wellman/src/wellman/_bundled/check_required_checks.py",
+    "error/GOV-REQUIRED-CHECKS.md",
+    "tests/required_checks_drift_test.py",
+    "tests/required-checks.test.sh"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "4aa1e46cde7cfbb7bbb76f6a48717d3164cee8c5",
+    "targetBranch": "main",
+    "outcome": "Add required-checks drift detection across declaration, workflow, Validator registry, and GitHub ruleset plus error/GOV-REQUIRED-CHECKS.md runbook (#807, NP-086)",
+    "nonGoals": [
+      "No network calls in CI, no GitHub ruleset mutations, and no changes outside declared paths."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 25,
+    "budgets": {
+      "maxImplementationFiles": 30,
+      "maxAffectedComponents": 3,
+      "maxPublicInterfaceChanges": 3,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Extend scripts/check_required_checks.py with opt-in --registry/--ruleset/--repository/--format flags and pairwise owner-attributed drift reporting, synced to bundled Wellman copy alongside error/GOV-REQUIRED-CHECKS.md.",
+      "components": [
+        {
+          "name": "governance",
+          "paths": [
+            "scripts/check_required_checks.py",
+            "packages/wellman/src/wellman/_bundled/check_required_checks.py",
+            "error/GOV-REQUIRED-CHECKS.md",
+            "tests/required_checks_drift_test.py",
+            "tests/required-checks.test.sh"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [
+        "scripts/check_required_checks.py --registry/--ruleset/--repository/--format"
+      ],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Restore accepted base 4aa1e46cde7cfbb7bbb76f6a48717d3164cee8c5; revert pull request if verification fails."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python3 scripts/check_required_checks.py"
+        ],
+        "evidence": "Default invocation preserves backward compatibility and exits 0."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "GIT_CONFIG_GLOBAL=/dev/null PYTHONDONTWRITEBYTECODE=1 python3 tests/required_checks_drift_test.py"
+        ],
+        "evidence": "Pairwise drift tests cover workflow, Validator registry, and GitHub ruleset mismatches."
+      },
+      {
+        "criterion": "AC-03",
+        "commands": [
+          "GIT_CONFIG_GLOBAL=/dev/null PYTHONDONTWRITEBYTECODE=1 python3 tests/required_checks_drift_test.py"
+        ],
+        "evidence": "Runbook contains all 6 canonical sections and bundled copy parity holds."
+      },
+      {
+        "criterion": "AC-04",
+        "commands": [
+          "GIT_CONFIG_GLOBAL=/dev/null PYTHONDONTWRITEBYTECODE=1 bash tests/required-checks.test.sh",
+          "GIT_CONFIG_GLOBAL=/dev/null PYTHONDONTWRITEBYTECODE=1 python3 tests/required_checks_binding_test.py",
+          "GIT_CONFIG_GLOBAL=/dev/null PYTHONDONTWRITEBYTECODE=1 python3 tests/required_checks_external_test.py",
+          "bash ./project/governance-check.sh"
+        ],
+        "evidence": "All required-checks suites and GOV-PASS pass on HEAD."
+      }
+    ]
+  }
+}
