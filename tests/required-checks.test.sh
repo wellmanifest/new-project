@@ -8,6 +8,7 @@ cd "$ROOT"
 echo "== positive: source matches ci.yml =="
 python3 scripts/check_required_checks.py
 python3 tests/required_checks_external_test.py
+python3 tests/required_checks_drift_test.py
 python3 tests/required_check_fixture_guard_test.py
 python3 tests/reusable_checks_test.py
 

@@ -15,7 +15,8 @@
     "scripts/check_required_checks.py",
     "packages/wellman/src/wellman/_bundled/check_required_checks.py",
     "error/GOV-REQUIRED-CHECKS.md",
-    "tests/required_checks_drift_test.py"
+    "tests/required_checks_drift_test.py",
+    "tests/required-checks.test.sh"
   ],
   "forbiddenPaths": [
     "project/ticket-*/user-*.md"
