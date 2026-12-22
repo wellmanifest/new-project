@@ -116,7 +116,8 @@ class BootstrapTest(unittest.TestCase):
             "import work_start_check; print(work_start_check.dirty_observation(Path('.'))[1])")
         return result.stdout.strip()
 
-    def test_first_real_allocator_preserves_foreign_bytes_and_does_not_write_source(self):
+    def test_first_real_allocator_preserves_foreign_bytes_and_does_not_write_source(self, expected_ticket=None):
+        expected = expected_ticket or self.expected_ticket
         (self.target / 'foreign.txt').write_text('another writer\n')
         checksum = self.checksum()
         result, before = self.observation()
@@ -130,9 +131,9 @@ class BootstrapTest(unittest.TestCase):
                 '--workstream', 'governance', '--path', '.governance/**',
                 '--worktree-slug', 'adoption', '--bootstrap-adoption-digest', checksum]
         result = self.command(self.target, *args)
-        self.assertIn('Successfully allocated ' + self.expected_ticket, result.stdout)
-        wt = self.target / ('.worktrees/' + self.expected_ticket + '--adoption')
-        intent = json.loads((wt / 'project' / self.expected_ticket / 'intent.json').read_text())
+        self.assertIn('Successfully allocated ' + expected, result.stdout)
+        wt = self.target / ('.worktrees/' + expected + '--adoption')
+        intent = json.loads((wt / 'project' / expected / 'intent.json').read_text())
         self.assertIn('.governance/**', intent['allowedPaths'])
         self.assertEqual(self.command(wt, 'git', 'rev-parse', 'HEAD').stdout.strip(), self.head)
         # The allocator writes metadata only: product and adoption source stay on their old base.
@@ -149,7 +150,8 @@ class BootstrapTest(unittest.TestCase):
     def test_integrated_ref_survives_real_first_allocation(self):
         ref = 'ticket/003-historical'
         self.command(self.target, 'git', 'branch', ref, self.historical)
-        self.test_first_real_allocator_preserves_foreign_bytes_and_does_not_write_source()
+        expected = f"ticket-{max(int(self.expected_ticket.split('-')[1]), 4):03d}"
+        self.test_first_real_allocator_preserves_foreign_bytes_and_does_not_write_source(expected_ticket=expected)
         self.assertEqual(self.command(self.target, 'git', 'rev-parse', ref).stdout.strip(),
                          self.historical)
 
@@ -167,7 +169,8 @@ class BootstrapTest(unittest.TestCase):
         local.write_bytes(b'Preserve ignored operator data\n')
         before = self.command(path, 'git', 'status', '--porcelain').stdout
         self.assertEqual(before, '')
-        self.test_first_real_allocator_preserves_foreign_bytes_and_does_not_write_source()
+        expected = f"ticket-{max(int(self.expected_ticket.split('-')[1]), 4):03d}"
+        self.test_first_real_allocator_preserves_foreign_bytes_and_does_not_write_source(expected_ticket=expected)
         self.assertEqual(local.read_bytes(), b'Preserve ignored operator data\n')
         self.assertEqual(self.command(path, 'git', 'rev-parse', 'HEAD').stdout.strip(), self.historical)
         self.assertEqual(self.command(path, 'git', 'symbolic-ref', 'HEAD').stdout.strip(),

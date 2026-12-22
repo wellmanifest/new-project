@@ -71,7 +71,7 @@ class RefreshTest(unittest.TestCase):
         change(receipt)
         self.receipt.write_text(json.dumps(receipt))
 
-    def test_check_is_read_only_and_refresh_changes_only_receipt_then_allocates(self):
+    def test_check_is_read_only_and_refresh_changes_only_receipt_then_allocates(self, expected_ticket='ticket-001'):
         (self.target / 'foreign.txt').write_text('another writer\n')
         before = self.snapshot()
         self.assertEqual(self.refresh('--check'), 1)
@@ -93,10 +93,10 @@ class RefreshTest(unittest.TestCase):
             'Adopt governance', '--agent', 'fixture', '--workstream', 'governance',
             '--path', '.governance/**', '--worktree-slug', 'receipt-refresh',
             '--bootstrap-adoption-digest', checksum)
-        self.assertIn('Successfully allocated ticket-001', result.stdout)
+        self.assertIn('Successfully allocated ' + expected_ticket, result.stdout)
         self.assertEqual((self.target / 'foreign.txt').read_text(), 'another writer\n')
         self.assertEqual(self.command(self.target, 'git', 'rev-parse', 'HEAD').stdout.strip(), self.head)
-        allocated_manifest = self.target / '.worktrees/ticket-001--receipt-refresh/.governance/manifest.json'
+        allocated_manifest = self.target / f'.worktrees/{expected_ticket}--receipt-refresh/.governance/manifest.json'
         if self.fresh or self.untracked_scaffold:
             self.assertFalse(allocated_manifest.exists())
         else:
@@ -223,7 +223,7 @@ class RefreshTest(unittest.TestCase):
 
     def test_preserved_integrated_worktree_refreshes_then_allocates(self):
         path = self.preserved_worktree()
-        self.test_check_is_read_only_and_refresh_changes_only_receipt_then_allocates()
+        self.test_check_is_read_only_and_refresh_changes_only_receipt_then_allocates(expected_ticket='ticket-004')
         self.assertEqual(self.command(path, 'git', 'rev-parse', 'HEAD').stdout.strip(), self.historical)
 
     def test_preserved_worktree_change_before_refresh_refuses(self):
