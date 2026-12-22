@@ -18,8 +18,10 @@ import stat
 import subprocess
 import sys
 import traceback
+from urllib.parse import urlparse
 
 sys.dont_write_bytecode = True
+import ticket_activity
 from ticket_activity import ActivityError, delivery_landed, resolve as resolve_activity
 from ticket_input import configured_mode, load_input, primary_database
 from worktree_overlap_check import globs_may_overlap, path_ignored
@@ -896,6 +898,343 @@ def outstanding_detached_paths(root, paths, target):
         if (mode, oid) != accepted:
             outstanding.append(name)
     return outstanding
+
+
+_CANONICAL_LEASE_SCHEMA = "wellmanifest.change-lease/v1"
+_CANONICAL_LEASE_FIELDS = frozenset({
+    "schema", "leaseId", "repositoryRef", "targetBranch", "ticketId",
+    "workstream", "scopeHash", "branchRef", "worktreeId", "ownerActor",
+    "ownerSession", "phase", "leaseRevision", "fencingToken", "issuedAt",
+    "expiresAt", "heartbeatAt", "headSha", "pullRequest", "validatorRunId",
+    "publicationFrozen", "planHash", "previousReceiptRef", "eventSequence",
+})
+_MAX_LEASE_BYTES = 65536
+_MAX_RECEIPT_REGISTRY_BYTES = 16 * 1024 * 1024
+_SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
+_GIT_SHA_RE = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
+_RFC3339_RE = re.compile(
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}"
+    r"(?:\.[0-9]+)?(?:[Zz]|[+-][0-9]{2}:[0-9]{2})"
+)
+
+
+def _read_regular_bytes(path, *, max_bytes):
+    """Read bounded bytes from a verified regular non-symlink file."""
+    if any(p.is_symlink() for p in (path, *path.parents)):
+        raise ObservationError("Symlinked governance input")
+    try:
+        if os.name == "posix" and hasattr(os, "O_NOFOLLOW"):
+            flags = os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0)
+            fd = os.open(path, flags)
+            with os.fdopen(fd, "rb") as stream:
+                if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                    raise ObservationError("Governance input must be a regular file")
+                raw = stream.read(max_bytes + 1)
+        else:
+            if not path.is_file():
+                raise ObservationError("Governance input must be a regular file")
+            with path.open("rb") as stream:
+                raw = stream.read(max_bytes + 1)
+    except OSError as error:
+        raise ObservationError("Missing or invalid governance input") from error
+    if len(raw) > max_bytes:
+        raise ObservationError("Governance input exceeds bounded size")
+    return raw, hashlib.sha256(raw).hexdigest()
+
+
+def _decode_strict_json(raw):
+    """Decode UTF-8 JSON while rejecting duplicate object keys."""
+    def unique_pairs(pairs):
+        obj = {}
+        for key, value in pairs:
+            if key in obj:
+                raise ObservationError("Duplicate JSON key")
+            obj[key] = value
+        return obj
+
+    try:
+        return json.loads(raw.decode("utf-8", "strict"), object_pairs_hook=unique_pairs)
+    except (UnicodeError, json.JSONDecodeError) as error:
+        raise ObservationError("Missing or invalid governance input") from error
+
+
+def _canonical_owner_repository(url):
+    value = (url or "").strip()
+    if not value:
+        return None
+    match = re.fullmatch(r"git@([^:]+):(.+?)(?:\.git)?", value)
+    if match:
+        value = f"ssh://git@{match.group(1)}/{match.group(2)}"
+    try:
+        parsed = urlparse(value)
+    except ValueError:
+        return None
+    parts = [part for part in parsed.path.strip("/").split("/") if part]
+    if parts:
+        parts[-1] = parts[-1].removesuffix(".git")
+    if len(parts) == 2 and parsed.netloc and all(part not in {"", ".", ".."} for part in parts):
+        return "/".join(parts)
+    return None
+
+
+def _accepted_lease_repositories(primary):
+    accepted = {"local/" + hashlib.sha256(str(primary).encode()).hexdigest()}
+    origin_url = git(primary, "config", "--get", "remote.origin.url", optional=True)
+    if origin_url:
+        canonical = _canonical_owner_repository(origin_url)
+        if canonical:
+            accepted.add(canonical)
+    return accepted
+
+
+def _valid_rfc3339(value):
+    if not isinstance(value, str) or not _RFC3339_RE.fullmatch(value):
+        return False
+    try:
+        stamp = datetime.fromisoformat(value.replace("Z", "+00:00").replace("z", "+00:00"))
+    except ValueError:
+        return False
+    return stamp.utcoffset() is not None
+
+
+def _validate_released_lease_record(lease, primary, entry, worktree_id, target):
+    if not isinstance(lease, dict) or set(lease) != _CANONICAL_LEASE_FIELDS:
+        return False
+    if lease.get("schema") != _CANONICAL_LEASE_SCHEMA:
+        return False
+    if lease.get("phase") != "released" or lease.get("publicationFrozen") is not False:
+        return False
+    non_empty = (
+        "leaseId", "repositoryRef", "targetBranch", "ticketId",
+        "workstream", "branchRef", "worktreeId", "ownerActor", "ownerSession",
+    )
+    if any(not isinstance(lease.get(key), str) or not lease[key] for key in non_empty):
+        return False
+    if not _SHA256_HEX_RE.fullmatch(str(lease.get("scopeHash", ""))):
+        return False
+    if not _SHA256_HEX_RE.fullmatch(str(lease.get("planHash", ""))):
+        return False
+    for key in ("leaseRevision", "fencingToken", "eventSequence"):
+        value = lease.get(key)
+        if type(value) is not int or value < 1:
+            return False
+    if not all(_valid_rfc3339(lease.get(key)) for key in ("issuedAt", "expiresAt", "heartbeatAt")):
+        return False
+    pr = lease.get("pullRequest")
+    if pr is not None and (type(pr) is not int or pr < 1):
+        return False
+    for opt in ("validatorRunId", "previousReceiptRef"):
+        value = lease.get(opt)
+        if value is not None and (not isinstance(value, str) or not value):
+            return False
+    lease_head = lease.get("headSha")
+    if not isinstance(lease_head, str) or not _GIT_SHA_RE.fullmatch(lease_head):
+        return False
+    if (lease["ticketId"] != entry["ticket"]
+            or lease["worktreeId"] != worktree_id
+            or lease["branchRef"] != entry["branch"]
+            or lease["targetBranch"] != target
+            or lease["workstream"] != entry["workstream"]
+            or lease["repositoryRef"] not in _accepted_lease_repositories(primary)):
+        return False
+    if lease_head != entry["headSha"]:
+        mb = (git(primary, "merge-base", lease_head, entry["headSha"], optional=True) or "").strip()
+        if mb != lease_head:
+            return False
+    return True
+
+
+def _is_released_canonical_lease(primary, entry, target):
+    """Verify canonical released lease ownership and check for conflicting sibling lease files."""
+    leases_dir = primary / ".subactor" / "leases"
+    if any(p.is_symlink() for p in (leases_dir, *leases_dir.parents)) or not leases_dir.is_dir():
+        return None
+    worktree_id = Path(entry["path"]).name
+    lease_path = leases_dir / f"{worktree_id}.json"
+    try:
+        raw, lease_sha = _read_regular_bytes(lease_path, max_bytes=_MAX_LEASE_BYTES)
+        lease = _decode_strict_json(raw)
+    except ObservationError:
+        return None
+    if not _validate_released_lease_record(lease, primary, entry, worktree_id, target):
+        return None
+    try:
+        siblings = sorted(leases_dir.glob("*.json"))
+    except OSError:
+        return None
+    for other in siblings:
+        if other == lease_path:
+            continue
+        try:
+            other_raw, _ = _read_regular_bytes(other, max_bytes=_MAX_LEASE_BYTES)
+            other_lease = _decode_strict_json(other_raw)
+        except ObservationError:
+            return None
+        if not isinstance(other_lease, dict):
+            return None
+        if (other_lease.get("ticketId") == entry["ticket"]
+                or other_lease.get("branchRef") == entry["branch"]
+                or other_lease.get("worktreeId") == worktree_id):
+            if other_lease.get("phase") != "released":
+                return None
+    return lease_path, lease_sha
+
+
+def _verified_merged_terminal_receipt(peer_path, entry, target, target_sha):
+    """Find a verified non-cancelled merged terminal receipt matching the exact peer branch head."""
+    try:
+        with ticket_activity.ActivityReadBatch(peer_path):
+            policy = ticket_activity.load_policy(peer_path)
+            reg_path = ticket_activity.registry_path(peer_path, policy)
+            if not reg_path.exists() or reg_path.is_symlink():
+                return None
+            raw, reg_sha = _read_regular_bytes(reg_path, max_bytes=_MAX_RECEIPT_REGISTRY_BYTES)
+            registry_doc = _decode_strict_json(raw)
+            rows = ticket_activity._validate_registry(
+                registry_doc, ticket_activity.repository_ref(peer_path)
+            )
+            branch_head = (git(peer_path, "rev-parse", "--verify", entry["branch"], optional=True) or "").strip()
+            if branch_head != entry["headSha"]:
+                return None
+            ticket_heads = ticket_activity._ticket_branch_heads(peer_path, entry["ticket"])
+            for receipt in reversed(rows):
+                if (receipt["ticket"] != entry["ticket"]
+                        or receipt["targetBranch"] != target
+                        or receipt["headSha"] != entry["headSha"]):
+                    continue
+                rule = policy["terminalOutcomes"].get(receipt["outcome"])
+                if (not isinstance(rule, dict)
+                        or rule.get("releasesReservation") is not True
+                        or rule.get("verification") == ticket_activity.OWNER_DECISION_VERIFICATION):
+                    continue
+                if not ticket_activity._terminal_verified(peer_path, receipt, rule, target_sha):
+                    continue
+                head_sha = receipt["headSha"]
+                terminal_sha = receipt["terminalSha"]
+                if any(
+                    head != head_sha
+                    and ticket_activity._ancestor(peer_path, head_sha, head)
+                    and not ticket_activity._ancestor(peer_path, head, terminal_sha)
+                    for head in ticket_heads
+                ):
+                    continue
+                return receipt, reg_path, reg_sha
+    except (ActivityError, ObservationError, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        return None
+    return None
+
+
+def _peer_checkout_clean(peer_path):
+    """Fail closed if index flags or status show any hidden, staged, unstaged, or untracked state."""
+    flags = git(peer_path, "ls-files", "-v", "-z").split("\0")
+    if any(field and field[0] != "H" for field in flags):
+        return False
+    status = git(
+        peer_path, "status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=none"
+    )
+    return status == ""
+
+
+def _tree_entries_for_paths(root, rev, paths):
+    entries = {}
+    for idx in range(0, len(paths), 100):
+        chunk = [p for p in paths[idx:idx + 100] if p]
+        if not chunk:
+            continue
+        output = git(root, "--literal-pathspecs", "ls-tree", "--full-tree", "-z", rev, "--", *chunk)
+        for item in output.split("\0"):
+            if not item:
+                continue
+            metadata, name = item.split("\t", 1)
+            mode, kind, oid = metadata.split()
+            entries[name] = (mode, kind, oid)
+    return entries
+
+
+def _index_entries_for_paths(root, paths):
+    entries = {}
+    for idx in range(0, len(paths), 100):
+        chunk = [p for p in paths[idx:idx + 100] if p]
+        if not chunk:
+            continue
+        output = git(root, "--literal-pathspecs", "ls-files", "--stage", "-z", "--", *chunk)
+        for item in output.split("\0"):
+            if not item:
+                continue
+            metadata, name = item.split("\t", 1)
+            mode, oid, stage = metadata.split()
+            entries.setdefault(name, []).append((mode, oid, stage))
+    return entries
+
+
+def _path_within_clean_checkout(peer_path, rel):
+    parts = [part for part in rel.split("/") if part]
+    if not parts or any(part in {".", ".."} for part in parts):
+        return None, True
+    cur = peer_path
+    for part in parts:
+        cur = cur / part
+        if cur.is_symlink():
+            return None, True
+    return cur, False
+
+
+def _cleared_terminal_contribution(primary, root, entry, contribution, target, target_sha):
+    """Identify branch delta paths proven identically landed via terminal receipt and released lease."""
+    if (not contribution or entry["active"] or not entry["canonical"]
+            or not entry["ticket"] or not entry["branch"] or not entry["workstream"]
+            or entry["dirtyPaths"] or entry["allDirtyPaths"]):
+        return set(), ()
+    peer_path = Path(entry["path"]).resolve()
+    if peer_path == primary or not peer_path.is_dir() or peer_path.is_symlink():
+        return set(), ()
+    try:
+        if not _peer_checkout_clean(peer_path):
+            return set(), ()
+        lease_evidence = _is_released_canonical_lease(primary, entry, target)
+        if lease_evidence is None:
+            return set(), ()
+        receipt_evidence = _verified_merged_terminal_receipt(peer_path, entry, target, target_sha)
+        if receipt_evidence is None:
+            return set(), ()
+        receipt, reg_path, reg_sha = receipt_evidence
+        lease_path, lease_sha = lease_evidence
+        head_trees = _tree_entries_for_paths(root, entry["headSha"], contribution)
+        terminal_trees = _tree_entries_for_paths(root, receipt["terminalSha"], contribution)
+        target_trees = _tree_entries_for_paths(root, target_sha, contribution)
+        peer_index = _index_entries_for_paths(peer_path, contribution)
+        allowed = tuple(entry["allowedPaths"])
+        cleared = set()
+        for rel in contribution:
+            if not path_ignored(rel, allowed):
+                continue
+            head_item = head_trees.get(rel)
+            if head_item != terminal_trees.get(rel) or head_item != target_trees.get(rel):
+                continue
+            file_path, symlinked = _path_within_clean_checkout(peer_path, rel)
+            if symlinked or file_path is None:
+                continue
+            if head_item is None:
+                if rel not in peer_index and not os.path.lexists(file_path):
+                    cleared.add(rel)
+                continue
+            mode, kind, oid = head_item
+            if kind != "blob" or mode not in {"100644", "100755"}:
+                continue
+            if peer_index.get(rel) != [(mode, oid, "0")] or not file_path.is_file():
+                continue
+            if git(peer_path, "hash-object", "--no-filters", "--", rel).strip() != oid:
+                continue
+            if os.name == "posix":
+                actual_mode = "100755" if file_path.stat().st_mode & 0o100 else "100644"
+                if actual_mode != mode:
+                    continue
+            cleared.add(rel)
+    except (ObservationError, OSError, subprocess.SubprocessError):
+        return set(), ()
+    if not cleared:
+        return set(), ()
+    return cleared, ((lease_path, lease_sha), (reg_path, reg_sha))
 
 
 def dirty_modified(root, paths):
@@ -1817,6 +2156,7 @@ def inspect(root, workstream, requested_paths=(), ticket=None, storage=None,
     comparison_sha = selected["headSha"] if selected else target_sha
     blockers = []
     active_tickets = set()
+    terminal_cleared_checks = []
     assigned = {entry["ticket"] for entry in entries if entry["ticket"]}
     # Newly materialized ticket intent without its own branch is also pending
     # work. Do not resurrect inherited historical carrier copies in every tree.
@@ -1881,6 +2221,13 @@ def inspect(root, workstream, requested_paths=(), ticket=None, storage=None,
                     and (git(root, "merge-base", target_sha, merge_sha, optional=True) or "").strip() == merge_sha):
                 continue
         contribution = changes(root, comparison_sha, entry["headSha"])
+        if contribution and not entry["active"] and intersects(requested, contribution):
+            cleared, verified_files = _cleared_terminal_contribution(
+                primary, root, entry, contribution, target, target_sha
+            )
+            if cleared:
+                contribution = [p for p in contribution if p not in cleared]
+                terminal_cleared_checks.append((Path(entry["path"]), verified_files))
         pending_paths = [p for p in entry["dirtyPaths"]
                          if not (Path(entry["path"]) == primary and p in bootstrap_owned)]
         if (pending_paths and Path(entry["path"]) != primary and entry["branch"] is None
@@ -1977,6 +2324,20 @@ def inspect(root, workstream, requested_paths=(), ticket=None, storage=None,
     if database and database.exists():
         if records != {item["ticket"]: item for item in load_input(root, database=database)}:
             raise ObservationError("Ticket database changed during observation; retry")
+    for peer_path, verified_files in terminal_cleared_checks:
+        for file_path, expected_sha in verified_files:
+            try:
+                _, actual_sha = _read_regular_bytes(
+                    file_path,
+                    max_bytes=(_MAX_LEASE_BYTES if file_path.parent == primary / ".subactor" / "leases"
+                               else _MAX_RECEIPT_REGISTRY_BYTES),
+                )
+            except ObservationError as error:
+                raise ObservationError("Workspace changed during observation; retry") from error
+            if actual_sha != expected_sha:
+                raise ObservationError("Workspace changed during observation; retry")
+        if not _peer_checkout_clean(peer_path):
+            raise ObservationError("Workspace changed during observation; retry")
     if disjoint_peer_updated and observe_publication:
         payload["publication"] = publication_observation(root, entries, target)
         if refs != git(root, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads", "refs/remotes"):

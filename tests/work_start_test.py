@@ -1115,6 +1115,283 @@ class WorkStartTest(unittest.TestCase):
             with self.assertRaises(start.ObservationError):
                 self.report()
 
+    def _released_lease_doc(self, ticket="ticket-001", worktree_id="ticket-001--fixture",
+                            branch="refs/heads/ticket/001-fixture", head_sha=None,
+                            phase="released", target_branch="main", stream="api",
+                            repo_ref=None, expires_at="2026-12-20T22:58:41Z"):
+        return {
+            "schema": "wellmanifest.change-lease/v1",
+            "leaseId": f"allocation-{worktree_id}",
+            "repositoryRef": repo_ref or ("local/" + hashlib.sha256(str(self.root.resolve()).encode()).hexdigest()),
+            "targetBranch": target_branch,
+            "ticketId": ticket,
+            "workstream": stream,
+            "scopeHash": "a" * 64,
+            "branchRef": branch,
+            "worktreeId": worktree_id,
+            "ownerActor": "agent:fixture",
+            "ownerSession": "fixture-session",
+            "phase": phase,
+            "leaseRevision": 3,
+            "fencingToken": 3,
+            "issuedAt": "2026-12-20T20:00:00Z",
+            "heartbeatAt": "2026-12-20T20:30:00Z",
+            "expiresAt": expires_at,
+            "headSha": head_sha or self.base,
+            "pullRequest": None,
+            "validatorRunId": None,
+            "publicationFrozen": phase in {"publication_frozen", "dispatching", "approved"},
+            "planHash": "b" * 64,
+            "previousReceiptRef": "receipt://change-lease/fixture/release",
+            "eventSequence": 3,
+        }
+
+    def _write_lease(self, doc, filename="ticket-001--fixture.json"):
+        leases = self.root / ".subactor/leases"
+        leases.mkdir(parents=True, exist_ok=True)
+        path = leases / filename
+        path.write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n")
+        return path
+
+    def _squash_merged_released_peer(self, status="IN_PROGRESS", files=None, paths=None):
+        import ticket_activity
+        peer = self.sibling(status=status, paths=paths or ["api/**"])
+        for rel, content in (files or {"api/a.txt": "delivered via squash\n"}).items():
+            target = peer / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content)
+        self.git(peer, "add", ".")
+        self.git(peer, "commit", "-m", "ticket-001 implementation")
+        branch_head = self.git(peer, "rev-parse", "HEAD")
+        self.git(self.root, "merge", "--squash", "ticket/001-fixture")
+        self.git(self.root, "commit", "-m", "ticket-001: squashed delivery (#203)")
+        terminal_sha = self.git(self.root, "rev-parse", "HEAD")
+        self.assertNotEqual(branch_head, terminal_sha)
+        receipt = {
+            "receiptRef": "receipt:test/merged-001",
+            "ticket": "ticket-001",
+            "outcome": "merged",
+            "headSha": branch_head,
+            "terminalSha": terminal_sha,
+            "targetBranch": "main",
+            "occurredAt": "2026-12-20T21:00:00Z",
+        }
+        reg_path = ticket_activity.record(self.root, receipt)
+        lease_path = self._write_lease(self._released_lease_doc(head_sha=branch_head))
+        return peer, branch_head, terminal_sha, lease_path, reg_path
+
+    def test_verified_terminal_receipt_and_released_lease_clears_covered_pending_path(self):
+        for status in ("IN_PROGRESS", "DONE"):
+            with self.subTest(status=status):
+                self.setUp()
+                peer, branch_head, _, lease_path, reg_path = self._squash_merged_released_peer(status=status)
+                (self.root / "ui/a.txt").write_text("later unrelated main commit\n")
+                self.git(self.root, "commit", "-am", "unrelated ui change on main")
+                refs_before = self.git(self.root, "show-ref")
+                peer_head_before = self.git(peer, "rev-parse", "HEAD")
+                lease_bytes_before = lease_path.read_bytes()
+                reg_bytes_before = reg_path.read_bytes()
+
+                report = self.report(paths=["api/a.txt"])
+                self.assertEqual(report["route"], "NEW_TICKET_CANDIDATE")
+                self.assertEqual(report["blockers"], [])
+                self.assertEqual(report["activeTicketCount"], 0)
+
+                entry = next(item for item in report["worktrees"] if item["ticket"] == "ticket-001")
+                self.assertTrue(entry["pending"])
+                self.assertFalse(entry["active"])
+                self.assertTrue(peer.exists())
+                self.assertEqual(self.git(self.root, "show-ref"), refs_before)
+                self.assertEqual(self.git(peer, "rev-parse", "HEAD"), peer_head_before)
+                self.assertEqual(self.git(peer, "status", "--porcelain"), "")
+                self.assertEqual(lease_path.read_bytes(), lease_bytes_before)
+                self.assertEqual(reg_path.read_bytes(), reg_bytes_before)
+                self.assertEqual(peer_head_before, branch_head)
+
+                allocated = self.allocate("--path", "api/a.txt")
+                self.assertEqual(allocated.returncode, 0, allocated.stdout + allocated.stderr)
+                self.assertTrue(peer.exists())
+                self.assertEqual(self.git(peer, "rev-parse", "HEAD"), branch_head)
+
+    def test_verified_terminal_receipt_clears_only_covered_pending_paths(self):
+        peer, _, _, _, _ = self._squash_merged_released_peer(
+            status="IN_PROGRESS",
+            paths=["api/**"],
+            files={
+                "api/a.txt": "covered change\n",
+                "api/b.txt": "initial b\n",
+                "ui/a.txt": "out of intent scope\n",
+            },
+        )
+        (self.root / "api/b.txt").write_text("later target edit to b\n")
+        self.git(self.root, "commit", "-am", "main advances b")
+
+        clear_a = self.report(paths=["api/a.txt"])
+        self.assertEqual(clear_a["route"], "NEW_TICKET_CANDIDATE")
+        self.assertEqual(clear_a["blockers"], [])
+
+        blocked_b = self.report(paths=["api/b.txt"])
+        self.assertEqual(blocked_b["route"], "HANDOFF_REQUIRED")
+        self.assertEqual([b["reason"] for b in blocked_b["blockers"]], ["pending-delta"])
+
+        blocked_both = self.report(paths=["api/a.txt", "api/b.txt"])
+        self.assertEqual(blocked_both["route"], "HANDOFF_REQUIRED")
+        self.assertEqual([b["reason"] for b in blocked_both["blockers"]], ["pending-delta"])
+
+        blocked_outside = self.report(stream="ui", paths=["ui/a.txt"])
+        self.assertEqual(blocked_outside["route"], "HANDOFF_REQUIRED")
+        self.assertEqual([b["reason"] for b in blocked_outside["blockers"]], ["pending-delta"])
+        self.assertTrue(peer.exists())
+
+    def test_terminal_receipt_exemption_rejects_new_dirty_and_committed_bytes(self):
+        peer, branch_head, _, _, _ = self._squash_merged_released_peer(status="IN_PROGRESS")
+
+        # 1. Unstaged dirty change in peer.
+        (peer / "api/a.txt").write_text("new unstaged work\n")
+        report = self.report(paths=["api/a.txt"])
+        self.assertEqual(report["route"], "HANDOFF_REQUIRED")
+        self.assertEqual([b["reason"] for b in report["blockers"]], ["pending-delta"])
+
+        # 2. Staged edit still leaves index dirty -> rejected; restore clean index+working tree.
+        (peer / "api/a.txt").write_text("extra\n")
+        self.git(peer, "add", "api/a.txt")
+        self.assertEqual(self.report(paths=["api/a.txt"])["route"], "HANDOFF_REQUIRED")
+        self.git(peer, "checkout", "HEAD", "--", "api/a.txt")
+
+        # 3. Untracked file in peer.
+        (peer / "api/untracked.txt").write_text("untracked\n")
+        self.assertEqual(self.report(paths=["api/a.txt"])["route"], "HANDOFF_REQUIRED")
+        (peer / "api/untracked.txt").unlink()
+
+        # 4. assume-unchanged hidden edit in peer.
+        self.git(peer, "update-index", "--assume-unchanged", "api/a.txt")
+        (peer / "api/a.txt").write_text("hidden raw modification\n")
+        self.assertEqual(self.report(paths=["api/a.txt"])["route"], "HANDOFF_REQUIRED")
+        self.git(peer, "update-index", "--no-assume-unchanged", "api/a.txt")
+        self.git(peer, "checkout", "HEAD", "--", "api/a.txt")
+        self.assertEqual(self.report(paths=["api/a.txt"])["route"], "NEW_TICKET_CANDIDATE")
+
+        # 5. New commit advancing peer branch past receipt headSha (IN_PROGRESS -> re-activates).
+        (peer / "api/a.txt").write_text("follow-up commit\n")
+        self.git(peer, "commit", "-am", "follow-up work")
+        re_active = self.report(paths=["api/a.txt"])
+        self.assertEqual(re_active["route"], "ASSIST_READ_ONLY")
+        self.assertEqual([b["reason"] for b in re_active["blockers"]], ["scope-reservation"])
+
+        # 6. Even with DONE README and reverted content in a newer commit, headSha != receipt headSha -> blocked.
+        (peer / "project/ticket-001/README.md").write_text("- **Status**: DONE\n")
+        (peer / "api/a.txt").write_text("delivered via squash\n")
+        self.git(peer, "commit", "-am", "new commit with same content")
+        self.assertNotEqual(self.git(peer, "rev-parse", "HEAD"), branch_head)
+        blocked_done = self.report(paths=["api/a.txt"])
+        self.assertEqual(blocked_done["route"], "HANDOFF_REQUIRED")
+        self.assertEqual([b["reason"] for b in blocked_done["blockers"]], ["pending-delta"])
+
+    def test_terminal_receipt_exemption_rejects_unreleased_or_mismatched_lease(self):
+        _, branch_head, _, lease_path, _ = self._squash_merged_released_peer(status="IN_PROGRESS")
+        valid_lease = json.loads(lease_path.read_text())
+
+        for phase in ("claimed", "editing", "merged", "closed", "expired"):
+            with self.subTest(phase=phase):
+                bad = dict(valid_lease, phase=phase, publicationFrozen=False, expiresAt="2020-01-01T00:00:00Z")
+                lease_path.write_text(json.dumps(bad))
+                report = self.report(paths=["api/a.txt"])
+                self.assertEqual(report["route"], "HANDOFF_REQUIRED")
+                self.assertEqual([b["reason"] for b in report["blockers"]], ["pending-delta"])
+
+        mismatches = [
+            {"ticketId": "ticket-999"},
+            {"branchRef": "refs/heads/ticket/001-other"},
+            {"worktreeId": "ticket-001--other"},
+            {"targetBranch": "release"},
+            {"repositoryRef": "example/wrong"},
+            {"workstream": "ui"},
+            {"headSha": "0" * 40},
+        ]
+        for patch_fields in mismatches:
+            with self.subTest(mismatch=patch_fields):
+                lease_path.write_text(json.dumps({**valid_lease, **patch_fields}))
+                report = self.report(paths=["api/a.txt"])
+                self.assertEqual(report["route"], "HANDOFF_REQUIRED")
+                self.assertEqual([b["reason"] for b in report["blockers"]], ["pending-delta"])
+
+        # Duplicate non-released lease file for the same ticket rejects cleanly.
+        lease_path.write_text(json.dumps(valid_lease))
+        dup_path = self._write_lease(
+            self._released_lease_doc(head_sha=branch_head, phase="claimed"),
+            filename="ticket-001--duplicate.json",
+        )
+        self.assertEqual(self.report(paths=["api/a.txt"])["route"], "HANDOFF_REQUIRED")
+        dup_path.unlink()
+
+        # Missing lease file rejects cleanly.
+        lease_path.unlink()
+        report = self.report(paths=["api/a.txt"])
+        self.assertEqual(report["route"], "HANDOFF_REQUIRED")
+        self.assertEqual([b["reason"] for b in report["blockers"]], ["pending-delta"])
+
+    def test_terminal_receipt_exemption_rejects_mismatched_or_cancelled_receipt(self):
+        _, branch_head, terminal_sha, lease_path, reg_path = self._squash_merged_released_peer(status="DONE")
+
+        # 1. Receipt naming a terminalSha not on the observed target fails closed.
+        reg_doc = json.loads(reg_path.read_text())
+        off_target = dict(reg_doc)
+        off_target["receipts"] = [dict(reg_doc["receipts"][0], terminalSha=branch_head)]
+        reg_path.write_text(json.dumps(off_target))
+        report = self.report(paths=["api/a.txt"])
+        self.assertEqual(report["route"], "HANDOFF_REQUIRED")
+        self.assertEqual([b["reason"] for b in report["blockers"]], ["pending-delta"])
+
+        # 2. Receipt naming the wrong headSha fails closed.
+        wrong_head = dict(reg_doc)
+        wrong_head["receipts"] = [dict(reg_doc["receipts"][0], headSha=self.base)]
+        reg_path.write_text(json.dumps(wrong_head))
+        report = self.report(paths=["api/a.txt"])
+        self.assertEqual(report["route"], "HANDOFF_REQUIRED")
+        self.assertEqual([b["reason"] for b in report["blockers"]], ["pending-delta"])
+
+        # 3. Cancelled owner-decision receipt never clears pending-delta.
+        cancelled = {
+            "schema": "new-project.terminal-receipt-registry/v1",
+            "repositoryRef": reg_doc["repositoryRef"],
+            "receipts": [{
+                "receiptRef": "receipt:test/cancelled-001",
+                "ticket": "ticket-001",
+                "outcome": "cancelled",
+                "headSha": branch_head,
+                "terminalSha": terminal_sha,
+                "targetBranch": "main",
+                "occurredAt": "2026-12-20T21:00:00Z",
+                "decision": {
+                    "pullRequest": 1,
+                    "pullRequestState": "closed-unmerged",
+                    "decidedBy": "owner:fixture",
+                    "decisionRef": "pr-close:1",
+                },
+            }],
+        }
+        reg_path.write_text(json.dumps(cancelled))
+        report = self.report(paths=["api/a.txt"])
+        self.assertEqual(report["route"], "HANDOFF_REQUIRED")
+        self.assertEqual([b["reason"] for b in report["blockers"]], ["pending-delta"])
+
+        # 4. Mismatched repositoryRef in registry fails closed (restore valid receipt afterwards to isolate lease symlink).
+        reg_path.write_text(json.dumps({
+            "schema": "new-project.terminal-receipt-registry/v1",
+            "repositoryRef": "foreign/repo",
+            "receipts": reg_doc["receipts"],
+        }))
+        self.assertEqual(self.report(paths=["api/a.txt"])["route"], "HANDOFF_REQUIRED")
+
+        # 5. Symlinked lease file rejects on POSIX even with a valid receipt.
+        reg_path.write_text(json.dumps(reg_doc))
+        if sys.platform != "win32":
+            target = Path(self.temp.name) / "symlinked-lease.json"
+            target.write_bytes(lease_path.read_bytes())
+            lease_path.unlink()
+            lease_path.symlink_to(target)
+            self.assertEqual(self.report(paths=["api/a.txt"])["route"], "HANDOFF_REQUIRED")
+
 
 # The existing protected work-admission job also owns the first-adoption
 # end-to-end regression; no parallel check with weaker coverage is introduced.
