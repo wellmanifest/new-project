@@ -378,6 +378,72 @@ WELLMAN_SCAFFOLD_VERSION_RE = re.compile(
 )
 
 
+DOCS_POLICY_PATH = ".governance/docs.json"
+DOCS_POLICY_KEYS = frozenset({
+    "schema",
+    "repository",
+    "standard",
+    "source_revision",
+    "policy_sha256",
+})
+
+
+def _unique_json_pairs(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate key")
+        result[key] = value
+    return result
+
+
+def _verify_committed_docs_policy(root, head):
+    """Accept only an exact, unchanged wellmanifest/docs adoption policy."""
+    entry = git(root, "ls-tree", "-z", head, "--", DOCS_POLICY_PATH)
+    rows = [row for row in entry.split("\0") if row]
+    if len(rows) != 1 or "\t" not in rows[0]:
+        raise ObservationError("Untracked scaffold cannot replace committed governance")
+    meta, rel = rows[0].split("\t", 1)
+    parts = meta.split(" ")
+    if len(parts) != 3 or parts[0] != "100644" or parts[1] != "blob" or rel != DOCS_POLICY_PATH:
+        raise ObservationError("Untracked scaffold cannot replace committed governance")
+    committed_bytes = git(root, "cat-file", "blob", parts[2]).encode("utf-8", "surrogateescape")
+    try:
+        document = json.loads(committed_bytes.decode("utf-8"), object_pairs_hook=_unique_json_pairs)
+    except (UnicodeDecodeError, ValueError) as error:
+        raise ObservationError("Untracked scaffold cannot replace committed governance") from error
+    if (
+        not isinstance(document, dict)
+        or set(document) != DOCS_POLICY_KEYS
+        or document.get("schema") != "wellmanifest.docs/adoption/v1"
+        or document.get("standard") != "wellmanifest/docs"
+        or not isinstance(document.get("repository"), str)
+        or REPOSITORY_REF.fullmatch(document["repository"]) is None
+        or not isinstance(document.get("source_revision"), str)
+        or re.fullmatch(r"[0-9a-f]{40}", document["source_revision"]) is None
+        or not isinstance(document.get("policy_sha256"), str)
+        or re.fullmatch(r"[0-9a-f]{64}", document["policy_sha256"]) is None
+    ):
+        raise ObservationError("Untracked scaffold cannot replace committed governance")
+    origin_url = git(root, "remote", "get-url", "origin", optional=True)
+    if origin_url:
+        origin_match = re.search(
+            r"^(?:https?://[^/]+/|ssh://[^/]+/|git@[^:]+:)([^/:]+/[^/]+?)(?:\.git)?$",
+            origin_url.strip(),
+        )
+        if origin_match and REPOSITORY_REF.fullmatch(origin_match.group(1)):
+            if document["repository"] != origin_match.group(1):
+                raise ObservationError("Untracked scaffold cannot replace committed governance")
+    policy_path = root / DOCS_POLICY_PATH
+    if (
+        any(part.is_symlink() for part in (policy_path, policy_path.parent))
+        or not policy_path.is_file()
+        or policy_path.read_bytes() != committed_bytes
+        or git(root, "diff", "--cached", "--", DOCS_POLICY_PATH) != ""
+    ):
+        raise ObservationError("Committed documentation policy changed during bootstrap")
+
+
 def bootstrap_scaffold_at_head(root, head):
     """Verify committed legacy provenance, or prove governance was absent.
 
@@ -389,6 +455,9 @@ def bootstrap_scaffold_at_head(root, head):
     paths = set(git(root, "ls-tree", "-r", "--name-only", "-z", head,
                     "--", ".governance").split("\0")) - {""}
     if ".governance/manifest.json" not in paths:
+        if paths == {DOCS_POLICY_PATH}:
+            _verify_committed_docs_policy(root, head)
+            return
         if paths:
             raise ObservationError("Untracked scaffold cannot replace committed governance")
         return
