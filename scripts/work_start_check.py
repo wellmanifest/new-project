@@ -14,6 +14,7 @@ import math
 import os
 from pathlib import Path
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -28,6 +29,9 @@ from worktree_overlap_check import globs_may_overlap, path_ignored
 
 SCHEMA = "new-project.work-start-report/v1"
 CODE = "GOV-WORK-START-001"
+ACCEPT_KNOWN_CAUSES = "NEW_PROJECT_ACCEPT_KNOWN_CAUSES"
+KNOWN_CAUSES_SECONDS = 10
+KNOWN_CAUSES_SHOWN = 5
 TICKET = re.compile(r"^ticket[/-]([0-9]{3,})(?:[-/].*)?$")
 TRACKING = ("project/ticket-*/**", "project/TICKETS.md", "TODO.md")
 
@@ -2535,6 +2539,32 @@ def refresh_autonomy_board(root):
           file=sys.stderr)
 
 
+def known_causes(root):
+    """Return the causes of errors to fix before new work; print the weaker ones as warnings.
+
+    The evidence comes from the optional host tool `benefit` (PyPI, 0.2.0 or newer).
+    Without a tool, or without an answer it can trust, nothing blocks.
+    """
+    tool = shutil.which("benefit")
+    if not tool:
+        return []
+    try:
+        done = subprocess.run([tool, "--json", "check", str(Path(root).resolve())], capture_output=True,
+                              text=True, timeout=KNOWN_CAUSES_SECONDS, check=False, stdin=subprocess.DEVNULL)
+        report = json.loads(done.stdout)
+        if report["schema"] != "semcod.benefit/check/v1" or type(report["blocked"]) is not bool:
+            return []
+        found = [(item["level"], f"{item['message']} -> {item['fix']}") for item in report["findings"]]
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
+        return []
+    weaker = [text for level, text in found if level != "must"]
+    for text in weaker[:KNOWN_CAUSES_SHOWN]:
+        print(f"benefit warning: {text}", file=sys.stderr)
+    if len(weaker) > KNOWN_CAUSES_SHOWN:
+        print(f"benefit warning: {len(weaker) - KNOWN_CAUSES_SHOWN} more; run `benefit check`", file=sys.stderr)
+    return [text for level, text in found if level == "must"] if report["blocked"] else []
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path.cwd())
@@ -2616,6 +2646,17 @@ def main(argv=None):
         return 3
     if args.allocation_check and payload["route"] != "NEW_TICKET_CANDIDATE":
         payload["diagnostic"] = CODE
+    elif args.allocation_check:
+        causes = known_causes(args.root)
+        accepted = os.environ.get(ACCEPT_KNOWN_CAUSES, "").strip()
+        if causes and not accepted:
+            print(json.dumps({"schema": SCHEMA, "readOnly": True, "grantsAuthority": False,
+                              "createsWorktree": False, "route": "RECONCILE", "diagnostic": CODE,
+                              "reason": "Fix known causes of errors before new work: " + "; ".join(causes)
+                                        + f". To start this work first, set {ACCEPT_KNOWN_CAUSES} to the reason."}))
+            return 3
+        if causes:
+            print(f"known causes of errors accepted ({accepted}): " + "; ".join(causes), file=sys.stderr)
     refresh_autonomy_board(args.root)
     print(json.dumps(payload, sort_keys=True, ensure_ascii=True))
     return 3 if payload["diagnostic"] else 0

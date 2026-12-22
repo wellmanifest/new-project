@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
-"""Read-only controller availability next to work-start; disposable fixtures only."""
+"""Controller availability and known causes of errors at work start; disposable fixtures only."""
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timedelta, timezone
 import importlib.util
+import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -103,6 +106,77 @@ class ControllerObservationTest(unittest.TestCase):
                                 capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout)["editingResource"]["state"], "HELD_BY_OTHER")
+
+
+class KnownCausesTest(unittest.TestCase):
+    MUST = {"level": "must", "code": "VERSION_CONFLICT", "message": "needs base>=2, but 1 is installed",
+            "fix": "pip install 'base>=2'"}
+    SHOULD = {"level": "should", "code": "BEHIND_SOURCE", "message": "base 1 is older than its source", "fix": "upgrade"}
+
+    def setUp(self):
+        self.fixture = fixtures.WorkStartTest()
+        self.fixture.setUp()
+        self.addCleanup(self.fixture.doCleanups)
+        self.bin = Path(self.fixture.temp.name) / "bin"
+        self.bin.mkdir()
+
+    def tool(self, body):
+        path = self.bin / "benefit"
+        path.write_text(f"#!{sys.executable}\n{body}\n")
+        path.chmod(0o755)
+
+    def answer(self, *findings, blocked=False, schema="semcod.benefit/check/v1"):
+        report = {"schema": schema, "blocked": blocked, "findings": findings}
+        self.tool(f"print({json.dumps(json.dumps(report))}); raise SystemExit({int(blocked)})")
+
+    def start(self, *extra, **env):
+        environment = {k: v for k, v in os.environ.items() if k != start.ACCEPT_KNOWN_CAUSES}
+        path = str(self.bin) + os.pathsep + "/usr/bin" + os.pathsep + "/bin"
+        # Called through the module, so that a slow tool can have a short time limit.
+        output, errors = io.StringIO(), io.StringIO()
+        with patch.dict(os.environ, {**environment, "PATH": path, **env}, clear=True), \
+                redirect_stdout(output), redirect_stderr(errors):
+            code = start.main(["--root", str(self.fixture.root), "--workstream", "ui", *extra])
+        report = json.loads(output.getvalue())
+        jsonschema.validate(report, SCHEMA)
+        return code, report, errors.getvalue()
+
+    def test_a_known_cause_refuses_new_work_and_names_its_fix(self):
+        self.answer(self.MUST, self.SHOULD, blocked=True)
+        code, report, errors = self.start("--allocation-check")
+        self.assertEqual((code, report["route"], report["diagnostic"]), (3, "RECONCILE", start.CODE))
+        self.assertIn("pip install 'base>=2'", report["reason"])
+        self.assertIn("older than its source", errors)
+
+    def test_an_accepted_cause_stays_visible(self):
+        self.answer(self.MUST, blocked=True)
+        code, report, errors = self.start("--allocation-check", NEW_PROJECT_ACCEPT_KNOWN_CAUSES="this ticket upgrades base")
+        self.assertEqual((code, report["route"]), (0, "NEW_TICKET_CANDIDATE"))
+        self.assertIn("this ticket upgrades base", errors)
+        self.assertIn("needs base>=2", errors)
+        self.assertEqual(self.start("--allocation-check", NEW_PROJECT_ACCEPT_KNOWN_CAUSES=" ")[0], 3)
+
+    def test_warnings_do_not_refuse_and_stay_short(self):
+        self.answer(*[self.SHOULD] * 8)
+        code, _, errors = self.start("--allocation-check")
+        self.assertEqual((code, errors.count("older than its source")), (0, start.KNOWN_CAUSES_SHOWN))
+        self.assertIn("3 more", errors)
+
+    def test_only_allocation_asks(self):
+        self.answer(self.MUST, blocked=True)
+        self.assertEqual(self.start()[0], 0)
+
+    def test_missing_or_unusable_evidence_never_refuses(self):
+        self.assertEqual(self.start("--allocation-check")[0], 0)
+        for body in ("raise SystemExit(2)", "raise RuntimeError()", "print('[]')", "print('{}')", "print('blocked')"):
+            with self.subTest(body=body):
+                self.tool(body)
+                self.assertEqual(self.start("--allocation-check")[0], 0)
+        self.answer(self.MUST, blocked=True, schema="other/v1")
+        self.assertEqual(self.start("--allocation-check")[0], 0)
+        self.tool("import time; time.sleep(30)")
+        with patch.object(start, "KNOWN_CAUSES_SECONDS", 0.2):
+            self.assertEqual(self.start("--allocation-check")[0], 0)
 
 
 if __name__ == "__main__":
