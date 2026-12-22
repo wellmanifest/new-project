@@ -1,0 +1,95 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-558",
+  "summary": "Prepare immutable release 0.20.181 for verified merged pending-delta clearing",
+  "workstream": "governance",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-558/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "VERSION",
+    "CHANGELOG.md",
+    "docs/STANDARD_UPGRADE.md",
+    "governance/manifest.default.json",
+    "governance/manifest.hub.json",
+    "packages/wellman/pyproject.toml"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "b4538e82635217a9c4f2dd0ec08c8f4e744cb8ea",
+    "targetBranch": "main",
+    "outcome": "Prepare immutable release 0.20.181 across version carriers, manifests, wellman metadata, CHANGELOG.md, and docs/STANDARD_UPGRADE.md.",
+    "nonGoals": [
+      "No raw Git tag creation or push by the coding agent, and no edits outside declared release files."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 20,
+    "budgets": {
+      "maxImplementationFiles": 10,
+      "maxAffectedComponents": 2,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Synchronize standard version carriers and upgrade documentation to 0.20.181 atop merged PRs #810-#813.",
+      "components": [
+        {
+          "name": "governance-release-carriers",
+          "paths": [
+            "VERSION",
+            "CHANGELOG.md",
+            "governance/manifest.default.json",
+            "governance/manifest.hub.json",
+            "packages/wellman/pyproject.toml"
+          ]
+        },
+        {
+          "name": "upgrade-documentation",
+          "paths": [
+            "docs/STANDARD_UPGRADE.md"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Restore accepted base b4538e82635217a9c4f2dd0ec08c8f4e744cb8ea; revert release preparation PR if verification fails."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "bash tests/version-parity.test.sh"
+        ],
+        "evidence": "Version parity verified across VERSION, manifests, and packages/wellman/pyproject.toml for 0.20.181."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "python3 tests/standard_release_workflow_test.py",
+          "python3 tests/work_start_test.py",
+          "./project/governance-check.sh --base main"
+        ],
+        "evidence": "Release workflow tests, work-start tests (including ticket-553 pending-delta clearing), and governance gate pass cleanly."
+      }
+    ]
+  }
+}

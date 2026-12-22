@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [0.20.181] - 2026-12-22
+
+- Clear verified merged, released, clean linked worktree `pending-delta` path claims in `scripts/work_start_check.py` when the terminal receipt matches the exact worktree HEAD and merge target without deleting or mutating the preserved checkout. [ticket-553]
+- Ignore Python bytecode caches when copying adoption packaging plan test fixtures. [ticket-554]
+- Batch parent commit verification during linear ticket activity series checks. [ticket-555]
+- Emit `writerEnvironment` in `project/new-ticket.sh` allocation result JSON so callers can bind the exact allocated lease environment deterministically. [ticket-556]
+
 ## [0.20.180] - 2026-12-20
 
 - Exempt exact, unstaged, byte-verified primary `.subactor/receipts/bootstrap-adoption.json` installer paths in `scripts/worktree_overlap_check.py` only when paired with a canonical first-adoption ticket checkout (`delivery.standardAdoption.fromRevision == null`, published lock, matching `baseSha` and `commonGitDir`) while preserving fail-closed `GOV-WORKTREE-OVERLAP-001` on tampering, foreign dirty overlaps, staged/modified bytes, unpublished locks, moved `HEAD`, noncanonical peers, and symlinks. [ticket-552]
