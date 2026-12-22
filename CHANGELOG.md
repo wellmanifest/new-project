@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [0.20.183] - 2026-12-22
+
+- Refuse new work-start allocations (`GOV-WORK-START-001`) while `benefit` reports an open known cause of errors and name the exact fix, without blocking adopters that do not have `benefit` installed (`#821`, `#825`, `NP-099`). [ticket-564, ticket-567]
+- Add `--from-planfile` read-only ticket seeding to `project/new-ticket.sh` (`#809`, `#822`). [ticket-565]
+- Enforce integration `requiredForPaths` in work-start admission and warn when `--base` skips uncommitted changes (`#721`, `#823`). [ticket-566]
+- Recheck explicit scope against the refreshed target before reserving identity in the allocator (`#778`, `#819`). [ticket-562]
+
 ## [0.20.182] - 2026-12-22
 
 - Clear verified merged, released, clean linked worktree overlap paths in `scripts/worktree_overlap_check.py` (parity with `ticket-553`) when the canonical released lease, verified non-cancelled merged terminal receipt, and identical tree/index/filesystem bytes match inside `allowedPaths` without mutating or removing preserved checkouts. [ticket-561]
