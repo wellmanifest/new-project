@@ -358,7 +358,8 @@ Nazwy checków wymaganych na `main` dla tego repozytorium mają **jedno źródł
 governance/required-checks.json  →  field requiredCheckNames
 ```
 
-Obecna wartość: `test`, `windows-governance`.
+Obowiązującą listę zawsze odczytuj bezpośrednio z tego pliku (nie kopiuj jej do
+prozy dokumentacji).
 
 Bramka `scripts/check_required_checks.py` (CI: job `test`) porównuje to źródło z
 jobami top-level w `.github/workflows/ci.yml` i failuje, gdy brakuje nazwy po
@@ -378,6 +379,34 @@ Hardcoding podzbioru (np. tylko `test`) jest defektem tej samej klasy co ticket-
 lista zakresu rozjeżdża się z rzeczywistością i Validator może wystawić zaufane
 APPROVE dla zestawu, którego ruleset i tak nie wpuści — albo odwrotnie, nie
 sprawdzić checku, który jest wymagany.
+
+### Prywatne repozytoria bez GitHub branch protection (plan free)
+
+Prywatne repozytoria na planie GitHub Free odrzucają konfigurację branch
+protection / rulesetów (`403 Upgrade to GitHub Pro`), więc sam GitHub nie
+zablokuje merge’a przy czerwonym lub oczekującym checku (np.
+`governance / enforce`).
+
+W takich repozytoriach przed scaleniem należy uruchomić deterministyczny,
+**read-only** walidator fail-closed [scripts/merge_readiness_check.py](../scripts/merge_readiness_check.py):
+
+```bash
+python3 scripts/merge_readiness_check.py \
+  --repository <owner>/<repo> \
+  --pull-request <N> \
+  --required-checks-file governance/required-checks.json \
+  --expected-head-sha <40-hex-sha> \
+  --format text
+```
+
+Skrypt:
+- obsługuje oba warianty `new-project.required-checks/v1` (`requiredCheckNames` i `requiredChecks`),
+- wymaga stanu `OPEN`, `isDraft == false`, zgodnego `headRefOid`, niepustego `statusCheckRollup`, `SUCCESS` dla wszystkich wymaganych checków (również `SKIPPED` jest odrzucane) oraz braku nieprzechodzących checków opcjonalnych (liczy się najnowszy uruchomiony wpis),
+- nigdy nie wywołuje `gh pr merge` ani `gh pr review` i zawsze zwraca `grantsAuthority: false`.
+
+Uwaga: skrypt jest wyłącznie lokalną/operacyjną kontrolą odczytu — egzekwowanie
+tego samego warunku po stronie `subactor-pr-controller` jest osobnym krokiem
+wdrożeniowym (`NP-064`).
 
 ## Log decyzji autonomicznych
 
