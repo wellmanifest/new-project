@@ -376,6 +376,36 @@ WELLMAN_SCAFFOLD_VERSION_RE = re.compile(
     r"(?:\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?"
     r"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\Z"
 )
+LEGACY_TICKET_CARRIER_KEYS = frozenset({
+    "activeStatuses",
+    "closedStatuses",
+    "directoryPattern",
+    "implementationStates",
+    "intentFile",
+    "nonActiveStatuses",
+    "requiredAgentFiles",
+    "requiredFiles",
+    "root",
+})
+
+
+def _is_valid_legacy_ticket_carrier(ticket):
+    return (
+        isinstance(ticket, dict)
+        and set(ticket) == LEGACY_TICKET_CARRIER_KEYS
+        and all(isinstance(ticket[key], str) for key in ("directoryPattern", "intentFile", "root"))
+        and all(
+            isinstance(ticket[key], list) and all(isinstance(item, str) for item in ticket[key])
+            for key in (
+                "activeStatuses",
+                "closedStatuses",
+                "implementationStates",
+                "nonActiveStatuses",
+                "requiredAgentFiles",
+                "requiredFiles",
+            )
+        )
+    )
 
 
 DOCS_POLICY_PATH = ".governance/docs.json"
@@ -461,9 +491,22 @@ def bootstrap_scaffold_at_head(root, head):
         if paths:
             raise ObservationError("Untracked scaffold cannot replace committed governance")
         return
-    original = json.loads(git(root, "show", f"{head}:.governance/manifest.json"))
+    try:
+        original = json.loads(
+            git(root, "show", f"{head}:.governance/manifest.json"),
+            object_pairs_hook=_unique_json_pairs,
+        )
+    except ValueError as error:
+        raise ObservationError("Bootstrap requires an exact legacy scaffold") from error
     standard = original.get("standard", {}) if isinstance(original, dict) else {}
-    if (not isinstance(original, dict) or set(original) != {"schema", "standard"}
+    allowed_keys = {"schema", "standard"}
+    if (
+        isinstance(original, dict)
+        and set(original) == {"schema", "standard", "ticket"}
+        and _is_valid_legacy_ticket_carrier(original.get("ticket"))
+    ):
+        allowed_keys = {"schema", "standard", "ticket"}
+    if (not isinstance(original, dict) or set(original) != allowed_keys
             or original.get("schema") != "wellmanifest.manifest/v1"
             or not isinstance(standard, dict) or set(standard) != {"id", "version"}
             or standard.get("id") not in WELLMAN_SCAFFOLD_PROFILES
