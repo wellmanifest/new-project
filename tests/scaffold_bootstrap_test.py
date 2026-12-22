@@ -18,12 +18,25 @@ ROOT = Path(__file__).resolve().parents[1]
 CHANGED = ('project/new-ticket.sh', 'scripts/create_adoption_lock.py', 'scripts/work_start_check.py',
            'scripts/ticket_storage.py', 'scripts/governance_check.py', 'scripts/ticket_activity.py')
 
+LEGACY_TICKET_CARRIER = {
+    'root': 'project',
+    'directoryPattern': '^ticket-[0-9]{3,}$',
+    'requiredFiles': ['README.md'],
+    'requiredAgentFiles': [],
+    'activeStatuses': ['IN_PROGRESS'],
+    'nonActiveStatuses': ['BACKLOG', 'PLAN', 'BLOCKED'],
+    'closedStatuses': ['DONE', 'CANCELLED'],
+    'implementationStates': ['EDIT', 'VALIDATION', 'PUBLICATION'],
+    'intentFile': 'intent.json',
+}
+
 
 class BootstrapTest(unittest.TestCase):
     fresh = False
     untracked_scaffold = False
     committed_docs_policy = False
     legacy_carriers = False
+    legacy_ticket_carrier = False
     scaffold_id = 'profile:baseline'
     scaffold_version = '0.20.37'
     expected_ticket = 'ticket-001'
@@ -67,12 +80,16 @@ class BootstrapTest(unittest.TestCase):
                 'policy_sha256': 'b' * 64,
             }, indent=2) + '\n')
         if not self.fresh:
-            (self.target / '.governance/manifest.json').write_text(json.dumps({
+            scaffold_manifest = {
                 'schema': 'wellmanifest.manifest/v1',
                 'standard': {
                     'id': getattr(self, 'scaffold_id', 'profile:baseline'),
                     'version': getattr(self, 'scaffold_version', '0.20.37'),
-                }}))
+                },
+            }
+            if getattr(self, 'legacy_ticket_carrier', False):
+                scaffold_manifest['ticket'] = LEGACY_TICKET_CARRIER
+            (self.target / '.governance/manifest.json').write_text(json.dumps(scaffold_manifest))
         (self.target / 'README.md').write_text('# Product\n')
         (self.target / '.gitignore').write_text('/.worktrees/\n/.subactor/receipts/\n')
         (self.target / 'foreign.txt').write_text('original\n')
@@ -721,6 +738,22 @@ class StandardIdScaffoldBootstrapTest(unittest.TestCase):
         BootstrapTest.test_protected_seed_scope_recomputes_base_and_immutable_package
     )
 
+    def test_committed_legacy_ticket_carrier_migrates_allocates_and_passes_initial_seed_check(self):
+        self.legacy_ticket_carrier = True
+        self.setUp()
+        sys.path.insert(0, str(ROOT / 'scripts'))
+        self.addCleanup(sys.path.remove, str(ROOT / 'scripts'))
+        import governance_check as gate
+        revision = json.loads(self.receipt.read_text())['sourceRevision']
+        manifest = json.loads((self.target / '.governance/manifest.json').read_text())
+        seeds = gate.initial_adoption_seed_paths(self.target, self.head, revision, manifest)
+        for name in ('VERSION', 'CHANGELOG.md', 'TODO.md', 'project/TICKETS.md'):
+            self.assertIn(name, seeds)
+        self.test_first_real_allocator_preserves_foreign_bytes_and_does_not_write_source()
+        wt = self.target / ('.worktrees/' + self.expected_ticket + '--adoption')
+        allocated_manifest = json.loads((wt / '.governance/manifest.json').read_text())
+        self.assertEqual(allocated_manifest.get('ticket'), LEGACY_TICKET_CARRIER)
+
     def test_generic_cache_seed_declares_no_cleanup_paths(self):
         package = json.loads((ROOT / 'governance/package-manifest.json').read_text(encoding='utf-8'))
         entries = [item for item in package['files'] if item['target'] == '.cache']
@@ -943,6 +976,85 @@ class HistoricalRefObservationTest(unittest.TestCase):
         extra_head = self.git('rev-parse', 'HEAD')
         with self.assertRaisesRegex(self.guard.ObservationError, 'committed governance'):
             self.guard.bootstrap_scaffold_at_head(self.root, extra_head)
+
+    def test_committed_legacy_ticket_carrier_accepted_and_malformed_carriers_rejected(self):
+        sys.path.insert(0, str(ROOT / 'scripts'))
+        self.addCleanup(sys.path.remove, str(ROOT / 'scripts'))
+        import governance_check as gate
+
+        governance = self.root / '.governance'
+        governance.mkdir(exist_ok=True)
+        valid = {
+            'schema': 'wellmanifest.manifest/v1',
+            'standard': {'id': 'wellmanifest/new-project', 'version': '0.20.176'},
+            'ticket': json.loads(json.dumps(LEGACY_TICKET_CARRIER)),
+        }
+        manifest_path = governance / 'manifest.json'
+        manifest_path.write_text(json.dumps(valid, indent=2) + '\n', encoding='utf-8')
+        self.git('add', '.governance/manifest.json')
+        self.git('commit', '--quiet', '-m', 'Committed legacy ticket carrier')
+        good_head = self.git('rev-parse', 'HEAD')
+        self.guard.bootstrap_scaffold_at_head(self.root, good_head)
+
+        # Seed check also accepts the committed ticket carrier when lock/base match.
+        revision = '1' * 40
+        (governance / 'manifest.base.json').write_text(json.dumps({
+            'requiredFiles': ['README.md', 'VERSION'],
+        }), encoding='utf-8')
+        base_digest = gate.checkout_content_digest(self.root, governance / 'manifest.base.json')
+        (governance / 'manifest.lock.json').write_text(json.dumps({
+            'schema': 'new-project.lock/v1',
+            'standard': {'sourceRevision': revision, 'publicationStatus': 'published'},
+            'managedFiles': {'.governance/manifest.base.json': base_digest},
+        }), encoding='utf-8')
+        (governance / 'package-manifest.json').write_text('{"files": []}\n', encoding='utf-8')
+        (self.root / 'VERSION').write_text('0.1.0\n', encoding='utf-8')
+        adopted_manifest = {
+            'coordination': {'integration': {'requiredForPaths': []}},
+        }
+        self.assertEqual(
+            gate.initial_adoption_seed_paths(self.root, good_head, revision, adopted_manifest),
+            {'VERSION'},
+        )
+
+        # Reject malformed carriers in both work_start_check and governance_check.
+        missing_key = json.loads(json.dumps(LEGACY_TICKET_CARRIER))
+        del missing_key['intentFile']
+        extra_key = json.loads(json.dumps(LEGACY_TICKET_CARRIER))
+        extra_key['unexpected'] = 'nope'
+        bad_item = json.loads(json.dumps(LEGACY_TICKET_CARRIER))
+        bad_item['requiredFiles'] = [123]
+        bad_top_key = json.loads(json.dumps(valid))
+        bad_top_key['extra'] = True
+        duplicate_top = (
+            json.dumps(valid).replace('"schema":', '"schema":"wellmanifest.manifest/v1","schema":', 1)
+        )
+        duplicate_ticket = (
+            json.dumps(valid).replace('"root":', '"root":"dup","root":', 1)
+        )
+        malformed_payloads = [
+            json.dumps({**valid, 'ticket': missing_key}),
+            json.dumps({**valid, 'ticket': extra_key}),
+            json.dumps({**valid, 'ticket': 'not-an-object'}),
+            json.dumps({**valid, 'ticket': {**LEGACY_TICKET_CARRIER, 'root': 7}}),
+            json.dumps({**valid, 'ticket': {**LEGACY_TICKET_CARRIER, 'activeStatuses': 'IN_PROGRESS'}}),
+            json.dumps({**valid, 'ticket': bad_item}),
+            json.dumps(bad_top_key),
+            duplicate_top,
+            duplicate_ticket,
+        ]
+        for payload in malformed_payloads:
+            with self.subTest(payload=payload[:70]):
+                manifest_path.write_text(payload + '\n', encoding='utf-8')
+                self.git('add', '.governance/manifest.json')
+                self.git('commit', '--quiet', '-m', 'Malformed legacy ticket carrier')
+                bad_head = self.git('rev-parse', 'HEAD')
+                with self.assertRaisesRegex(self.guard.ObservationError, 'exact legacy scaffold'):
+                    self.guard.bootstrap_scaffold_at_head(self.root, bad_head)
+                self.assertEqual(
+                    gate.initial_adoption_seed_paths(self.root, bad_head, revision, adopted_manifest),
+                    set(),
+                )
 
 
 if __name__ == '__main__':
