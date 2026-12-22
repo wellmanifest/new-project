@@ -211,7 +211,11 @@ result grants neither a lease nor publication authority.
 
 Successful filesystem ticket allocation also emits
 `new-project.ticket-allocation-result/v1` JSON containing `ticket`, `branch`,
-`worktreePath` and `leasePath`. Consume that exact result after exit zero;
+`worktreePath`, `leasePath` and `writerEnvironment` (with
+`NEW_PROJECT_WRITER_ACTOR`, `NEW_PROJECT_WRITER_SESSION`,
+`NEW_PROJECT_LEASE_REVISION` and `NEW_PROJECT_FENCING_TOKEN`, or `null` for
+non-Git `scaffold-only` allocations without a lease). Consume that exact
+result after exit zero;
 never select a ticket through newest-directory ordering. A non-Git scaffold
 has `kind: scaffold-only` and null delivery coordinates. The result's
 `executionAuthorized: false` reflects the separate controller admission,
