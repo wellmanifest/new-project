@@ -2418,6 +2418,45 @@ WELLMAN_SCAFFOLD_VERSION_RE = re.compile(
     r"(?:\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?"
     r"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\Z"
 )
+LEGACY_TICKET_CARRIER_KEYS = frozenset({
+    "activeStatuses",
+    "closedStatuses",
+    "directoryPattern",
+    "implementationStates",
+    "intentFile",
+    "nonActiveStatuses",
+    "requiredAgentFiles",
+    "requiredFiles",
+    "root",
+})
+
+
+def _unique_scaffold_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate key")
+        result[key] = value
+    return result
+
+
+def _is_valid_legacy_ticket_carrier(ticket: Any) -> bool:
+    return (
+        isinstance(ticket, dict)
+        and set(ticket) == LEGACY_TICKET_CARRIER_KEYS
+        and all(isinstance(ticket[key], str) for key in ("directoryPattern", "intentFile", "root"))
+        and all(
+            isinstance(ticket[key], list) and all(isinstance(item, str) for item in ticket[key])
+            for key in (
+                "activeStatuses",
+                "closedStatuses",
+                "implementationStates",
+                "nonActiveStatuses",
+                "requiredAgentFiles",
+                "requiredFiles",
+            )
+        )
+    )
 
 
 CONTAINER_FILE_RE = re.compile(
@@ -2472,9 +2511,22 @@ def initial_adoption_seed_paths(root: Path, base: str, revision: str,
     if legacy:
         if legacy.split(b" ", 1)[0] not in {b"100644", b"100755"}:
             return set()
-        original = json.loads(git_output(root, ["show", base + ":.governance/manifest.json"]))
+        try:
+            original = json.loads(
+                git_output(root, ["show", base + ":.governance/manifest.json"]).decode("utf-8"),
+                object_pairs_hook=_unique_scaffold_pairs,
+            )
+        except (UnicodeDecodeError, ValueError):
+            return set()
         standard = original.get("standard", {}) if isinstance(original, dict) else {}
-        if (not isinstance(original, dict) or set(original) != {"schema", "standard"}
+        allowed_keys = {"schema", "standard"}
+        if (
+            isinstance(original, dict)
+            and set(original) == {"schema", "standard", "ticket"}
+            and _is_valid_legacy_ticket_carrier(original.get("ticket"))
+        ):
+            allowed_keys = {"schema", "standard", "ticket"}
+        if (not isinstance(original, dict) or set(original) != allowed_keys
                 or original.get("schema") != "wellmanifest.manifest/v1"
                 or not isinstance(standard, dict) or set(standard) != {"id", "version"}
                 or standard.get("id") not in WELLMAN_SCAFFOLD_PROFILES
