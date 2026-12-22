@@ -22,6 +22,7 @@ CHANGED = ('project/new-ticket.sh', 'scripts/create_adoption_lock.py', 'scripts/
 class BootstrapTest(unittest.TestCase):
     fresh = False
     untracked_scaffold = False
+    committed_docs_policy = False
     legacy_carriers = False
     scaffold_id = 'profile:baseline'
     scaffold_version = '0.20.37'
@@ -57,6 +58,14 @@ class BootstrapTest(unittest.TestCase):
         self.command(self.target, 'git', 'commit', '--quiet', '--allow-empty', '-m', 'Historical base')
         self.historical = self.command(self.target, 'git', 'rev-parse', 'HEAD').stdout.strip()
         (self.target / '.governance').mkdir()
+        if getattr(self, 'committed_docs_policy', False):
+            (self.target / '.governance/docs.json').write_text(json.dumps({
+                'schema': 'wellmanifest.docs/adoption/v1',
+                'repository': 'fixture/product',
+                'standard': 'wellmanifest/docs',
+                'source_revision': 'a' * 40,
+                'policy_sha256': 'b' * 64,
+            }, indent=2) + '\n')
         if not self.fresh:
             (self.target / '.governance/manifest.json').write_text(json.dumps({
                 'schema': 'wellmanifest.manifest/v1',
@@ -666,6 +675,22 @@ class UntrackedScaffoldTest(BootstrapTest):
     untracked_scaffold = True
 
 
+class UntrackedScaffoldWithDocsPolicyBootstrapTest(BootstrapTest):
+    """Untracked legacy scaffold with an exact committed .governance/docs.json policy."""
+
+    untracked_scaffold = True
+    committed_docs_policy = True
+
+    def test_committed_docs_policy_bytes_preserved_and_excluded_from_bootstrap_receipt(self):
+        receipt_data = json.loads(self.receipt.read_text())
+        self.assertNotIn('.governance/docs.json', receipt_data['files'])
+        docs_bytes = (self.target / '.governance/docs.json').read_bytes()
+        self.test_first_real_allocator_preserves_foreign_bytes_and_does_not_write_source()
+        self.assertEqual((self.target / '.governance/docs.json').read_bytes(), docs_bytes)
+        wt = self.target / ('.worktrees/' + self.expected_ticket + '--adoption')
+        self.assertEqual((wt / '.governance/docs.json').read_bytes(), docs_bytes)
+
+
 class StandardIdScaffoldBootstrapTest(unittest.TestCase):
     """Real allocator and protected seed scope for wellman adopt wellmanifest/new-project."""
 
@@ -839,6 +864,80 @@ class HistoricalRefObservationTest(unittest.TestCase):
         before = path.read_bytes()
         self.assertIn(self.ref, self.guard.bootstrap_historical_refs(self.root, self.head))
         self.assertEqual(path.read_bytes(), before)
+
+    def test_untracked_scaffold_admits_exact_committed_docs_policy_and_rejects_drift(self):
+        self.git('remote', 'add', 'origin', 'https://github.com/fixture/docs-product.git')
+        governance = self.root / '.governance'
+        governance.mkdir()
+        valid_policy = {
+            'schema': 'wellmanifest.docs/adoption/v1',
+            'repository': 'fixture/docs-product',
+            'standard': 'wellmanifest/docs',
+            'source_revision': '1' * 40,
+            'policy_sha256': '2' * 64,
+        }
+        docs_path = governance / 'docs.json'
+        docs_bytes = (json.dumps(valid_policy, indent=2) + '\n').encode('utf-8')
+        docs_path.write_bytes(docs_bytes)
+        self.git('add', '.governance/docs.json')
+        self.git('commit', '--quiet', '-m', 'Track wellmanifest/docs adoption policy')
+        good_head = self.git('rev-parse', 'HEAD')
+        self.guard.bootstrap_scaffold_at_head(self.root, good_head)
+        self.assertEqual(docs_path.read_bytes(), docs_bytes)
+
+        # Foreign origin mismatch refuses.
+        self.git('remote', 'set-url', 'origin', 'https://github.com/other/docs-product.git')
+        with self.assertRaisesRegex(self.guard.ObservationError, 'committed governance'):
+            self.guard.bootstrap_scaffold_at_head(self.root, good_head)
+        self.git('remote', 'set-url', 'origin', 'https://github.com/fixture/docs-product.git')
+
+        # Working-tree, staged, deleted, or symlinked docs policy refuses.
+        docs_path.write_text('{"modified": true}\n')
+        with self.assertRaisesRegex(self.guard.ObservationError, 'changed during bootstrap'):
+            self.guard.bootstrap_scaffold_at_head(self.root, good_head)
+        self.git('add', '.governance/docs.json')
+        with self.assertRaisesRegex(self.guard.ObservationError, 'changed during bootstrap'):
+            self.guard.bootstrap_scaffold_at_head(self.root, good_head)
+        self.git('reset', '-q', 'HEAD', '--', '.governance/docs.json')
+        self.git('checkout', '-q', '--', '.governance/docs.json')
+
+        docs_path.unlink()
+        with self.assertRaisesRegex(self.guard.ObservationError, 'changed during bootstrap'):
+            self.guard.bootstrap_scaffold_at_head(self.root, good_head)
+        outside = self.root / 'outside-docs.json'
+        outside.write_bytes(docs_bytes)
+        docs_path.symlink_to(outside)
+        with self.assertRaisesRegex(self.guard.ObservationError, 'changed during bootstrap'):
+            self.guard.bootstrap_scaffold_at_head(self.root, good_head)
+        docs_path.unlink()
+        docs_path.write_bytes(docs_bytes)
+
+        # Invalid schema / standard / hashes / extra keys / duplicate keys refuse.
+        invalid_variants = [
+            json.dumps({**valid_policy, 'schema': 'wellmanifest.docs/adoption/v2'}),
+            json.dumps({**valid_policy, 'standard': 'other/docs'}),
+            json.dumps({**valid_policy, 'source_revision': 'short'}),
+            json.dumps({**valid_policy, 'policy_sha256': 'z' * 64}),
+            json.dumps({**valid_policy, 'extra': True}),
+            (json.dumps(valid_policy).replace('"schema":', '"schema":"dup","schema":', 1)),
+        ]
+        for payload in invalid_variants:
+            with self.subTest(payload=payload[:60]):
+                docs_path.write_text(payload + '\n')
+                self.git('add', '.governance/docs.json')
+                self.git('commit', '--quiet', '-m', 'Invalid docs policy')
+                bad_head = self.git('rev-parse', 'HEAD')
+                with self.assertRaisesRegex(self.guard.ObservationError, 'committed governance'):
+                    self.guard.bootstrap_scaffold_at_head(self.root, bad_head)
+
+        # Extra committed file alongside valid docs.json refuses.
+        docs_path.write_bytes(docs_bytes)
+        (governance / 'other.json').write_text('{}\n')
+        self.git('add', '.governance')
+        self.git('commit', '--quiet', '-m', 'Extra file under .governance')
+        extra_head = self.git('rev-parse', 'HEAD')
+        with self.assertRaisesRegex(self.guard.ObservationError, 'committed governance'):
+            self.guard.bootstrap_scaffold_at_head(self.root, extra_head)
 
 
 if __name__ == '__main__':
