@@ -1071,6 +1071,141 @@ for key in ("branch", "worktreePath", "leasePath"):
     echo "GOV-TICKET-ALLOCATION-003: primary branch or target changed before ticket reservation." >&2
     exit 5
   fi
+  if [[ "$base_sha" != "$local_base" && "$TICKET_STORAGE" == files && "$SEED_MODE" != true \
+      && -z "$STANDARD_ADOPTION_PLAN" && -z "$BOOTSTRAP_ADOPTION_DIGEST" \
+      && ${#SCOPE_ARGUMENTS[@]} -gt 0 ]]; then
+    if ! python3 -B - "$PRIMARY_CHECKOUT" "$base_sha" "$WORKSTREAM" "$TICKET_STORAGE_HELPER" "${SCOPE_ARGUMENTS[@]}" <<'PYREFRESHEDSCOPE'
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+primary = Path(sys.argv[1]).resolve()
+base_sha, workstream, helper_path = sys.argv[2:5]
+raw_paths = [arg.removeprefix("--path=") for arg in sys.argv[5:]]
+
+helper_dir = (
+    Path(helper_path).resolve().parent
+    if helper_path and Path(helper_path).is_file()
+    else (primary / ".governance" if (primary / ".governance/work_start_check.py").is_file() else primary / "scripts")
+)
+sys.path.insert(0, str(helper_dir))
+
+from governance_check import pattern_covered_by
+from ticket_storage import ownership_hint
+from work_start_check import WELLMAN_SCAFFOLD_VERSION_RE, material, patterns
+
+
+def fail(message):
+    print(f"GOV-TICKET-ALLOCATION-003: refreshed target {base_sha} rejects requested scope: {message}", file=sys.stderr)
+    raise SystemExit(5)
+
+
+def no_dupes(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate key")
+        result[key] = value
+    return result
+
+
+def read_blob(rel):
+    entry = subprocess.check_output(
+        ["git", "-C", str(primary), "ls-tree", "-z", base_sha, "--", rel],
+        stderr=subprocess.DEVNULL,
+    )
+    rows = [row for row in entry.split(b"\0") if row]
+    if not rows:
+        return None
+    if len(rows) != 1 or b"\t" not in rows[0]:
+        fail(f"invalid manifest entry at {rel}")
+    meta, path_bytes = rows[0].split(b"\t", 1)
+    parts = meta.decode("ascii").split(" ")
+    if len(parts) != 3 or parts[0] not in ("100644", "100755") or parts[1] != "blob" or path_bytes.decode("utf-8") != rel:
+        fail(f"non-regular manifest entry at {rel}")
+    raw = subprocess.check_output(["git", "-C", str(primary), "cat-file", "blob", parts[2]], stderr=subprocess.DEVNULL)
+    return json.loads(raw.decode("utf-8"), object_pairs_hook=no_dupes)
+
+
+try:
+    if any(
+        not isinstance(raw, str)
+        or not raw
+        or "\\" in raw
+        or raw.startswith(("/", "!"))
+        or ":" in raw
+        or any(part in {"", ".", ".."} for part in raw.split("/"))
+        for raw in raw_paths
+    ):
+        fail("canonical repository-relative scope required")
+    scope = patterns(raw_paths)
+    if not scope or any(any(part in {"", ".", ".."} for part in path.split("/")) for path in scope):
+        fail("canonical repository-relative scope required")
+    if not material(scope):
+        fail("scope has no implementation path; ticket tracking files alone are not material work")
+
+    projection = read_blob(".governance/manifest.json")
+    adopter_base = read_blob(".governance/manifest.base.json")
+    hub = read_blob("governance/manifest.hub.json")
+
+    if projection is not None and hub is not None:
+        standard = projection.get("standard") if isinstance(projection, dict) else None
+        origin_res = subprocess.run(
+            ["git", "-C", str(primary), "config", "--local", "--get-all", "remote.origin.url"],
+            capture_output=True, text=True, check=False,
+        )
+        origins = [line.strip() for line in origin_res.stdout.splitlines() if line.strip()]
+        allowed_origins = {
+            f"{prefix}wellmanifest/new-project{suffix}"
+            for prefix in ("https://github.com/", "git@github.com:", "ssh://git@github.com/")
+            for suffix in ("", ".git")
+        }
+        if (
+            not isinstance(projection, dict)
+            or set(projection) != {"schema", "standard"}
+            or projection.get("schema") != "wellmanifest.manifest/v1"
+            or not isinstance(standard, dict)
+            or set(standard) != {"id", "version"}
+            or standard.get("id") != "profile:baseline"
+            or not isinstance(standard.get("version"), str)
+            or not WELLMAN_SCAFFOLD_VERSION_RE.fullmatch(standard["version"])
+            or adopter_base is not None
+            or len(origins) != 1
+            or origins[0] not in allowed_origins
+        ):
+            fail("ambiguous hub and adopter manifests")
+        hub_std = hub.get("standard") if isinstance(hub, dict) else None
+        if (
+            not isinstance(hub, dict)
+            or hub.get("schema") != "new-project.governance/v2"
+            or not isinstance(hub_std, dict)
+            or hub_std.get("id") != "wellmanifest/new-project"
+        ):
+            fail("unexpected governance hub identity")
+        manifest = hub
+    else:
+        manifest = projection if projection is not None else (adopter_base if adopter_base is not None else hub)
+
+    workstreams = manifest.get("coordination", {}).get("workstreams") if isinstance(manifest, dict) else None
+    if not isinstance(manifest, dict) or manifest.get("schema") != "new-project.governance/v2" or not isinstance(workstreams, dict):
+        fail("invalid governance manifest at refreshed target")
+    if workstream not in workstreams or not isinstance(workstreams[workstream], dict):
+        fail(f"unknown workstream '{workstream}'")
+    owned = patterns(workstreams[workstream].get("ownedPaths", []))
+    unowned = [path for path in scope if not any(pattern_covered_by(path, owner) for owner in owned)]
+    if unowned:
+        fail(ownership_hint(manifest, workstream, unowned))
+except SystemExit:
+    raise
+except Exception as error:
+    fail(str(error))
+PYREFRESHEDSCOPE
+    then
+      exit 5
+    fi
+  fi
   reserve_ticket_number
   if ! git -C "$PRIMARY_CHECKOUT" worktree add --relative-paths -b "$WORKTREE_BRANCH" "$WORKTREE_PATH" "$base_sha"; then
     echo "GOV-TICKET-ALLOCATION-004: ticket number remains reserved; preserve and reconcile the failed worktree allocation." >&2
