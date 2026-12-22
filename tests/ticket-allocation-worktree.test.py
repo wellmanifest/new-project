@@ -255,6 +255,85 @@ class TicketAllocationWorktreeTest(unittest.TestCase):
         )
         self.assertEqual(self.git("rev-parse", "refs/heads/main").stdout.strip(), local)
 
+    def _prepare_refreshed_manifest_remote(self, mutator) -> tuple[str, str]:
+        shutil.copy2(self.root / ".governance/manifest.json", self.root / ".governance/manifest.base.json")
+        self.git("add", ".governance/manifest.base.json")
+        self.git("commit", "-m", "record base manifest")
+        remote = Path(self.temp.name) / "origin.git"
+        self.git("init", "--bare", "--quiet", str(remote))
+        self.git("remote", "add", "origin", str(remote))
+        self.git("push", "--quiet", "origin", "main")
+        local = self.git("rev-parse", "HEAD").stdout.strip()
+
+        clone = Path(self.temp.name) / "updater"
+        subprocess.run(["git", "clone", "--quiet", str(remote), str(clone)], check=True)
+        subprocess.run(["git", "-C", str(clone), "config", "user.name", "Fixture"], check=True)
+        subprocess.run(["git", "-C", str(clone), "config", "user.email", "fixture@example.invalid"], check=True)
+        manifest_path = clone / ".governance/manifest.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        mutator(manifest)
+        manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(clone), "add", ".governance/manifest.json"], check=True)
+        subprocess.run(["git", "-C", str(clone), "commit", "-qm", "update manifest ownership"], check=True)
+        refreshed = subprocess.check_output(["git", "-C", str(clone), "rev-parse", "HEAD"], text=True).strip()
+        subprocess.run(["git", "-C", str(clone), "push", "--quiet", "origin", "main"], check=True)
+        # Keep refs/remotes/origin/main stale at local so --refresh-remote triggers the fetch.
+        self.git("update-ref", "refs/remotes/origin/main", local)
+        return local, refreshed
+
+    def test_refresh_remote_refuses_scope_removed_by_refreshed_target_before_reservation(self) -> None:
+        def remove_src_ownership(manifest: dict) -> None:
+            manifest["coordination"]["workstreams"]["application"]["ownedPaths"] = ["app/**"]
+
+        local, _ = self._prepare_refreshed_manifest_remote(remove_src_ownership)
+        result = self.allocate("--refresh-remote", "--path", "src/example.py")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("GOV-TICKET-ALLOCATION-003", result.stderr)
+        self.assertFalse((self.root / ".git/new-project-ticket-high-water").exists())
+        self.assertEqual(self.git("branch", "--list", "ticket/*").stdout, "")
+        self.assertTrue(not (self.root / ".worktrees").exists() or list((self.root / ".worktrees").iterdir()) == [])
+        self.assertTrue(
+            not (self.root / ".subactor/leases").exists() or list((self.root / ".subactor/leases").iterdir()) == []
+        )
+        self.assertEqual(self.git("rev-parse", "refs/heads/main").stdout.strip(), local)
+
+        # Also test removal of the entire workstream on a fresh commit on origin/main.
+        remote_clone = Path(self.temp.name) / "updater"
+        manifest_path = remote_clone / ".governance/manifest.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        del manifest["coordination"]["workstreams"]["application"]
+        manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(remote_clone), "add", ".governance/manifest.json"], check=True)
+        subprocess.run(["git", "-C", str(remote_clone), "commit", "-qm", "drop application workstream"], check=True)
+        subprocess.run(["git", "-C", str(remote_clone), "push", "--quiet", "origin", "main"], check=True)
+        self.git("update-ref", "refs/remotes/origin/main", local)
+        drop_result = self.allocate("--refresh-remote", "--path", "src/example.py")
+        self.assertNotEqual(drop_result.returncode, 0)
+        self.assertIn("GOV-TICKET-ALLOCATION-003", drop_result.stderr)
+        self.assertFalse((self.root / ".git/new-project-ticket-high-water").exists())
+        self.assertEqual(self.git("branch", "--list", "ticket/*").stdout, "")
+        self.assertTrue(not (self.root / ".worktrees").exists() or list((self.root / ".worktrees").iterdir()) == [])
+        self.assertTrue(
+            not (self.root / ".subactor/leases").exists() or list((self.root / ".subactor/leases").iterdir()) == []
+        )
+
+    def test_refresh_remote_admits_scope_still_owned_by_refreshed_target(self) -> None:
+        def narrow_src_ownership(manifest: dict) -> None:
+            manifest["coordination"]["workstreams"]["application"]["ownedPaths"] = ["src/example.py"]
+
+        local, refreshed = self._prepare_refreshed_manifest_remote(narrow_src_ownership)
+        result = self.allocate("--refresh-remote", "--path", "src/example.py")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        worktree = self.root / ".worktrees/ticket-001--canonical-ticket"
+        self.assertEqual(self.git("-C", str(worktree), "rev-parse", "HEAD").stdout.strip(), refreshed)
+        intent = json.loads((worktree / "project/ticket-001/intent.json").read_text(encoding="utf-8"))
+        self.assertIn("src/example.py", intent["allowedPaths"])
+        lease_path = self.root / ".subactor/leases/ticket-001--canonical-ticket.json"
+        self.assertTrue(lease_path.is_file())
+        lease = json.loads(lease_path.read_text(encoding="utf-8"))
+        self.assertEqual(lease["headSha"], refreshed)
+        self.assertEqual(self.git("rev-parse", "refs/heads/main").stdout.strip(), local)
+
     def test_refresh_remote_preserves_an_ahead_local_target(self) -> None:
         remote = Path(self.temp.name) / "origin.git"
         self.git("init", "--bare", "--quiet", str(remote))
