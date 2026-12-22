@@ -346,6 +346,212 @@ class BatchTests(unittest.TestCase):
         self.assertFalse(activity._answer_from_graphs({'1' * 40: None}, self.head, '1' * 40))
         self.assertIsNone(activity._answer_from_graphs({tip: graph}, self.head, 'HEAD'))
 
+    def test_linear_series_uses_single_parent_query_and_matches_exact_chain(self):
+        self.git('switch', '-qc', 'linear-work', 'main')
+        base = self.git('rev-parse', 'HEAD')
+        commits = []
+        for idx in range(4):
+            (self.root / f'linear-{idx}.txt').write_text(f'step {idx}\n')
+            self.git('add', f'linear-{idx}.txt')
+            self.git('commit', '-qm', f'linear commit {idx}')
+            commits.append(self.git('rev-parse', 'HEAD'))
+        head = commits[-1]
+
+        recorded = []
+        orig_run_git = activity._run_git
+
+        def spy_run_git(root, *args, **kwargs):
+            recorded.append(args)
+            return orig_run_git(root, *args, **kwargs)
+
+        with patch.object(activity, '_run_git', side_effect=spy_run_git):
+            standalone = activity._linear_series(self.root, base, head)
+        self.assertEqual(standalone, commits)
+        self.assertEqual(
+            recorded,
+            [('rev-list', '--reverse', '--ancestry-path', '--parents', f'{base}..{head}', '--')],
+        )
+        self.assertFalse(any(cmd[:2] == ('show', '-s') for cmd in recorded))
+
+        batched_recorded = []
+
+        def spy_batch_git(root, *args, **kwargs):
+            batched_recorded.append(args)
+            return orig_run_git(root, *args, **kwargs)
+
+        with patch.object(activity, '_run_git', side_effect=spy_batch_git):
+            with activity.ActivityReadBatch(self.root) as batch:
+                batched = activity._linear_series(self.root, base, head)
+                repeat = activity._linear_series(self.root, base, head)
+                expected_key = (('rev-list', '--reverse', '--ancestry-path', '--parents', f'{base}..{head}', '--'), False)
+                self.assertIn(expected_key, batch.queries)
+        self.assertEqual(batched, commits)
+        self.assertEqual(repeat, commits)
+        rev_list_queries = [c for c in batched_recorded if c and c[0] == 'rev-list']
+        # Once inside _linear_series (memoized on repeat), once during batch exit revalidation.
+        self.assertEqual(len(rev_list_queries), 2)
+        self.assertFalse(any(cmd[:2] == ('show', '-s') for cmd in batched_recorded))
+
+    def test_linear_series_rejects_empty_disconnected_merges_and_non_sha_inputs(self):
+        self.git('switch', '-qc', 'side-a', 'main')
+        base = self.git('rev-parse', 'HEAD')
+        (self.root / 'a1.txt').write_text('a1\n')
+        self.git('add', 'a1.txt')
+        self.git('commit', '-qm', 'a1')
+        a1 = self.git('rev-parse', 'HEAD')
+
+        self.git('switch', '-qc', 'side-b', base)
+        (self.root / 'b1.txt').write_text('b1\n')
+        self.git('add', 'b1.txt')
+        self.git('commit', '-qm', 'b1')
+        b1 = self.git('rev-parse', 'HEAD')
+
+        # Merge commit at head and merge commit followed by a linear commit.
+        self.git('switch', '-q', 'side-a')
+        self.git('merge', '-q', '--no-ff', 'side-b', '-m', 'merge side-b')
+        merge_head = self.git('rev-parse', 'HEAD')
+        (self.root / 'after-merge.txt').write_text('after\n')
+        self.git('add', 'after-merge.txt')
+        self.git('commit', '-qm', 'after merge')
+        after_merge = self.git('rev-parse', 'HEAD')
+
+        self.assertIsNone(activity._linear_series(self.root, base, base))
+        self.assertIsNone(activity._linear_series(self.root, a1, base))
+        self.assertIsNone(activity._linear_series(self.root, a1, b1))
+        self.assertIsNone(activity._linear_series(self.root, base, merge_head))
+        self.assertIsNone(activity._linear_series(self.root, base, after_merge))
+
+        # Non-SHA / short-SHA / flag-like inputs fail closed before invoking Git.
+        with patch.object(activity, '_git', side_effect=AssertionError('unexpected _git call')):
+            for bad in ('HEAD', a1[:12], '--parents', '0' * 39, 'z' * 40):
+                self.assertIsNone(activity._linear_series(self.root, bad, a1))
+                self.assertIsNone(activity._linear_series(self.root, base, bad))
+
+    def test_linear_series_rejects_malformed_parent_outputs(self):
+        base = 'a' * 40
+        c1 = 'b' * 40
+        head = 'c' * 40
+        malformed_outputs = [
+            f'{c1}\n{head} {c1}',                         # 0-parent root line
+            f'{c1} {base} {"d" * 40}\n{head} {c1}',       # 2-parent merge line
+            f'{c1} {"d" * 40}\n{head} {c1}',              # wrong parent / gap in chain
+            f'{c1} {base}',                               # final commit != head
+            f'{"z" * 40} {base}\n{head} {"z" * 40}',      # non-hex commit SHA
+            f'{c1} {base}\n{c1} {c1}\n{head} {c1}',       # duplicate/cyclic commit
+            f'{c1} {base}\n\n{head} {c1}',                # interior blank line
+        ]
+        for raw in malformed_outputs:
+            with patch.object(activity, '_git', return_value=raw):
+                self.assertIsNone(activity._linear_series(self.root, base, head), raw)
+
+    def test_rebased_multi_commit_history_in_batch_and_revalidation(self):
+        rebased_tickets = self.tickets[:4]
+        receipts = []
+        for idx, tdir in enumerate(rebased_tickets):
+            branch = f'ticket/{idx + 1:03}-rebase'
+            self.git('switch', '-qc', branch, 'main')
+            orig_commits = []
+            for step in range(3):
+                (self.root / f'r-{idx}-{step}.txt').write_text(f'{idx}:{step}\n')
+                self.git('add', f'r-{idx}-{step}.txt')
+                self.git('commit', '-qm', f'{tdir.name} step {step}')
+                orig_commits.append(self.git('rev-parse', 'HEAD'))
+            head_sha = orig_commits[-1]
+
+            self.git('switch', '-q', 'main')
+            (self.root / f'advance-{idx}.txt').write_text(f'adv {idx}\n')
+            self.git('add', f'advance-{idx}.txt')
+            self.git('commit', '-qm', f'advance main {idx}')
+            for sha in orig_commits:
+                self.git('cherry-pick', sha)
+            terminal_sha = self.git('rev-parse', 'HEAD')
+            self.git('branch', '-qD', branch)
+            receipts.append({
+                'receiptRef': f'receipt:test/rebase/{tdir.name}',
+                'ticket': tdir.name,
+                'outcome': 'merged',
+                'headSha': head_sha,
+                'terminalSha': terminal_sha,
+                'targetBranch': 'main',
+                'occurredAt': '2026-09-14T09:00:00Z',
+            })
+
+        self.registry.write_text(json.dumps({
+            'schema': 'new-project.terminal-receipt-registry/v1',
+            'repositoryRef': activity.repository_ref(self.root),
+            'receipts': receipts,
+        }))
+
+        standalone_calls = []
+        orig_run_git = activity._run_git
+
+        def count_standalone(root, *args, **kwargs):
+            standalone_calls.append(args)
+            return orig_run_git(root, *args, **kwargs)
+
+        with patch.object(activity, '_run_git', side_effect=count_standalone):
+            ordinary = [self.resolve(i) for i in range(len(rebased_tickets))]
+
+        batch_calls = []
+
+        def count_batch(root, *args, **kwargs):
+            batch_calls.append(args)
+            return orig_run_git(root, *args, **kwargs)
+
+        with patch.object(activity, '_run_git', side_effect=count_batch):
+            with activity.ActivityReadBatch(self.root) as batch:
+                batched = [self.resolve(i) for i in range(len(rebased_tickets))]
+                # Each rebased 3-commit range uses 1 original + 1 rebased rev-list --parents query (2 per ticket).
+                linear_queries = [
+                    q for (q, _) in batch.queries
+                    if len(q) >= 4 and q[0] == 'rev-list' and '--ancestry-path' in q and '--parents' in q
+                ]
+                self.assertEqual(len(linear_queries), len(rebased_tickets) * 2)
+
+        self.assertEqual(ordinary, batched)
+        self.assertTrue(all(not r.active and r.authority == 'terminal-receipt' for r in batched))
+        self.assertFalse(any(cmd[:2] == ('show', '-s') for cmd in standalone_calls))
+        self.assertFalse(any(cmd[:2] == ('show', '-s') for cmd in batch_calls))
+
+        # Tampering with a rebased commit of equal chain length fails patch-ID verification.
+        self.git('switch', '-qc', 'ticket/001-tamper-src', self.head)
+        (self.root / 'tamper-0.txt').write_text('orig 0\n')
+        self.git('add', 'tamper-0.txt')
+        self.git('commit', '-qm', 'tamper orig 0')
+        orig0 = self.git('rev-parse', 'HEAD')
+        (self.root / 'tamper-1.txt').write_text('orig 1\n')
+        self.git('add', 'tamper-1.txt')
+        self.git('commit', '-qm', 'tamper orig 1')
+        orig_tamper_head = self.git('rev-parse', 'HEAD')
+
+        self.git('switch', '-q', 'main')
+        self.git('cherry-pick', orig0)
+        (self.root / 'tamper-1.txt').write_text('tampered 1\n')
+        self.git('add', 'tamper-1.txt')
+        self.git('commit', '-qm', 'tampered second commit')
+        tampered_terminal = self.git('rev-parse', 'HEAD')
+        self.git('branch', '-qD', 'ticket/001-tamper-src')
+
+        tampered_receipts = list(receipts)
+        tampered_receipts[0] = dict(
+            receipts[0],
+            receiptRef='receipt:test/rebase/tampered',
+            headSha=orig_tamper_head,
+            terminalSha=tampered_terminal,
+        )
+        self.registry.write_text(json.dumps({
+            'schema': 'new-project.terminal-receipt-registry/v1',
+            'repositoryRef': activity.repository_ref(self.root),
+            'receipts': tampered_receipts,
+        }))
+        self.assertTrue(self.resolve(0).active)
+
+        # Mid-batch ref mutation on a consulted rebased receipt still invalidates on __exit__.
+        with self.assertRaisesRegex(activity.ActivityError, 'changed'):
+            with activity.ActivityReadBatch(self.root):
+                self.assertFalse(self.resolve(1).active)
+                self.git('update-ref', 'refs/heads/main', self.head)
+
 
 if __name__ == '__main__':
     unittest.main()
