@@ -75,6 +75,12 @@ class TicketAllocationWorktreeTest(unittest.TestCase):
         self.assertEqual(receipt['branch'], 'ticket/001-canonical-ticket')
         self.assertEqual(receipt['worktreePath'], str(self.root / '.worktrees/ticket-001--canonical-ticket'))
         self.assertEqual(receipt['leasePath'], str(self.root / '.subactor/leases/ticket-001--canonical-ticket.json'))
+        self.assertEqual(receipt['writerEnvironment'], {
+            'NEW_PROJECT_WRITER_ACTOR': 'agent:codex',
+            'NEW_PROJECT_WRITER_SESSION': 'session-fixture',
+            'NEW_PROJECT_LEASE_REVISION': '1',
+            'NEW_PROJECT_FENCING_TOKEN': '1',
+        })
         self.assertEqual(receipt['storage'], 'files')
         self.assertEqual(receipt['kind'], 'delivery')
         self.assertFalse(receipt['executionAuthorized'])
@@ -422,6 +428,105 @@ class TicketAllocationWorktreeTest(unittest.TestCase):
         self.assertFalse((self.root / ".git/new-project-ticket-high-water").exists())
         self.assertFalse((self.root / ".worktrees").exists())
         self.assertFalse((self.root / ".subactor/leases").exists())
+
+    def test_implicit_allocation_emits_writer_environment_and_passes_precommit_without_reading_lease(self) -> None:
+        (self.root / ".githooks").mkdir(exist_ok=True)
+        hook_target = self.root / ".githooks/pre-commit"
+        shutil.copy2(ROOT / ".githooks/pre-commit", hook_target)
+        hook_target.chmod(hook_target.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+        shutil.copy2(ROOT / "scripts/change_lease_check.py", self.root / ".governance/change_lease_check.py")
+        shutil.copy2(ROOT / "subprojects/change-lease/change-lease.schema.json", self.root / ".governance/change-lease.schema.json")
+        self.git("add", ".githooks/pre-commit", ".governance/change_lease_check.py", ".governance/change-lease.schema.json")
+        self.git("commit", "-m", "enable writer hook in fixture")
+        self.git("config", "core.hooksPath", ".githooks")
+
+        clean_env = {
+            key: value for key, value in os.environ.items()
+            if not key.startswith("GIT_") and not key.startswith("NEW_PROJECT_")
+        }
+        result = subprocess.run(
+            ["bash", "project/new-ticket.sh", "--title", "Implicit writer ticket", "--agent", "codex",
+             "--workstream", "application", "--worktree-slug", "implicit-writer-ticket"],
+            cwd=self.root, text=True, capture_output=True, env=clean_env,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        receipt = next(
+            json.loads(line) for line in result.stdout.splitlines()
+            if line.startswith("{") and "new-project.ticket-allocation-result/v1" in line
+        )
+        writer_env = receipt["writerEnvironment"]
+        self.assertIsInstance(writer_env, dict)
+        self.assertEqual(set(writer_env), {
+            "NEW_PROJECT_WRITER_ACTOR",
+            "NEW_PROJECT_WRITER_SESSION",
+            "NEW_PROJECT_LEASE_REVISION",
+            "NEW_PROJECT_FENCING_TOKEN",
+        })
+        self.assertEqual(writer_env["NEW_PROJECT_WRITER_ACTOR"], "agent:codex")
+        self.assertTrue(writer_env["NEW_PROJECT_WRITER_SESSION"].startswith("allocation-"), writer_env)
+        self.assertEqual(writer_env["NEW_PROJECT_LEASE_REVISION"], "1")
+        self.assertEqual(writer_env["NEW_PROJECT_FENCING_TOKEN"], "1")
+
+        worktree = Path(receipt["worktreePath"])
+        (worktree / "src").mkdir(exist_ok=True)
+        (worktree / "src/deliverable.py").write_text("VALUE = 1\n", encoding="utf-8")
+        self.git("-C", str(worktree), "add", "src/deliverable.py", f"project/{receipt['ticket']}")
+
+        missing = subprocess.run(
+            ["git", "-C", str(worktree), "commit", "-m", "commit without writerEnvironment"],
+            text=True, capture_output=True, env=clean_env,
+        )
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertIn("GOV-CHANGE-LEASE-001", missing.stdout + missing.stderr)
+
+        wrong_fence = subprocess.run(
+            ["git", "-C", str(worktree), "commit", "-m", "commit with stale fencing"],
+            text=True, capture_output=True, env={**clean_env, **writer_env, "NEW_PROJECT_FENCING_TOKEN": "2"},
+        )
+        self.assertNotEqual(wrong_fence.returncode, 0)
+        self.assertIn("GOV-CHANGE-LEASE-002", wrong_fence.stdout + wrong_fence.stderr)
+
+        ok = subprocess.run(
+            ["git", "-C", str(worktree), "commit", "-m", "commit using emitted writerEnvironment"],
+            text=True, capture_output=True, env={**clean_env, **writer_env},
+        )
+        self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+        self.assertIn("GOV-CHANGE-LEASE-PASS", ok.stdout + ok.stderr)
+
+    def test_scaffold_only_allocation_emits_null_writer_environment(self) -> None:
+        scaffold = Path(self.temp.name) / "non_git_scaffold"
+        (scaffold / "project").mkdir(parents=True)
+        (scaffold / ".governance").mkdir()
+        shutil.copy2(ROOT / "project/new-ticket.sh", scaffold / "project/new-ticket.sh")
+        shutil.copy2(ROOT / "project/readme.sh", scaffold / "project/readme.sh")
+        shutil.copytree(ROOT / "template/files", scaffold / "template/files")
+        for name in ("manifest.default.json", "work-classification.dsl.json", "ticket-activity.json"):
+            source = ROOT / "governance" / name
+            target = scaffold / ".governance" / ("manifest.json" if name == "manifest.default.json" else name)
+            shutil.copy2(source, target)
+        for name in (
+            "ticket_activity.py", "ticket_input.py", "work_start_check.py", "worktree_overlap_check.py",
+            "ticket_storage.py", "ticket_allocation.py", "governance_check.py", "repository_policy.py",
+        ):
+            shutil.copy2(ROOT / "scripts" / name, scaffold / ".governance" / name)
+
+        clean_env = {
+            key: value for key, value in os.environ.items()
+            if not key.startswith("GIT_") and not key.startswith("NEW_PROJECT_")
+        }
+        result = subprocess.run(
+            ["bash", "project/new-ticket.sh", "--title", "Scaffold only", "--agent", "codex",
+             "--workstream", "application"],
+            cwd=scaffold, text=True, capture_output=True, env=clean_env,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        receipt = next(
+            json.loads(line) for line in result.stdout.splitlines()
+            if line.startswith("{") and "new-project.ticket-allocation-result/v1" in line
+        )
+        self.assertEqual(receipt["kind"], "scaffold-only")
+        self.assertIsNone(receipt["leasePath"])
+        self.assertIsNone(receipt["writerEnvironment"])
 
 
 ALLOCATOR = ROOT / "project/new-ticket.sh"
