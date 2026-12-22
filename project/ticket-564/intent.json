@@ -1,0 +1,77 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-564",
+  "summary": "Refuse new work while a known cause of errors is open",
+  "workstream": "governance",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-564/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "scripts/work_start_check.py",
+    "tests/work_start_controller_test.py",
+    "error/GOV-WORK-START.md"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "6a32c1dd217266dfdabc4cefa713a7aa009818ce",
+    "targetBranch": "main",
+    "outcome": "New work is refused while benefit reports a known cause of errors in the project.",
+    "nonGoals": [
+      "Making benefit a required dependency.",
+      "Changing project/new-ticket.sh."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 25,
+    "budgets": {
+      "maxImplementationFiles": 3,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 1,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Allocation reads the optional host tool after WIP admission; only an explicit must finding refuses, and a stated reason overrides it.",
+      "components": [
+        {
+          "name": "governance",
+          "paths": [
+            "scripts/work_start_check.py",
+            "tests/work_start_controller_test.py",
+            "error/GOV-WORK-START.md"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Restore accepted base 6a32c1dd217266dfdabc4cefa713a7aa009818ce; revert pull request if verification fails."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python3 tests/work_start_controller_test.py",
+          "python3 tests/work_start_test.py"
+        ],
+        "evidence": "A must finding exits 3 with its fix; a missing, slow or unreadable tool does not refuse."
+      }
+    ]
+  }
+}
