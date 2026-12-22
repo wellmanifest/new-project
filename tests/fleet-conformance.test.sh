@@ -70,11 +70,13 @@ grep -Fq "declares repository 'wellmanifest/new-project'" "$tmp/foreign.out" \
 # so every pull request in that repository stays blocked.
 phantom="$tmp/fleet/phantom"
 make_repo "$phantom" "wellmanifest/phantom"
-python3 - "$phantom" <<'PY'
+python3 - "$phantom" "$root" <<'PY'
 import json, pathlib, sys
+sys.path.insert(0, str(pathlib.Path(sys.argv[2]) / "tests"))
+from required_check_fixture import hosted_check_names
 p = pathlib.Path(sys.argv[1]) / ".governance/required-checks.json"
 d = json.loads(p.read_text())
-d["requiredCheckNames"] = ["test", "windows-governance"]
+d["requiredCheckNames"] = hosted_check_names(pathlib.Path(sys.argv[2]))
 p.write_text(json.dumps(d, indent=2) + "\n")
 PY
 status=0
