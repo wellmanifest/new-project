@@ -1438,7 +1438,7 @@ helper_dir = (
 sys.path.insert(0, str(helper_dir))
 
 from governance_check import pattern_covered_by
-from ticket_storage import ownership_hint
+from ticket_storage import integration_required_violations, ownership_hint
 from work_start_check import WELLMAN_SCAFFOLD_VERSION_RE, material, patterns
 
 
@@ -1541,8 +1541,10 @@ try:
         fail(f"unknown workstream '{workstream}'")
     owned = patterns(workstreams[workstream].get("ownedPaths", []))
     unowned = [path for path in scope if not any(pattern_covered_by(path, owner) for owner in owned)]
-    if unowned:
-        fail(ownership_hint(manifest, workstream, unowned))
+    integration_blocked = integration_required_violations(manifest, workstream, scope)
+    rejected = list(dict.fromkeys([*unowned, *integration_blocked]))
+    if rejected:
+        fail(ownership_hint(manifest, workstream, rejected))
 except SystemExit:
     raise
 except Exception as error:

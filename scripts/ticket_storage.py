@@ -147,16 +147,52 @@ def _safe(value):
     return value if SAFE_SCOPE_TEXT.fullmatch(value) else "<redacted>"
 
 
+def integration_required_violations(manifest, workstream, scope):
+    """Return scope patterns reserved for the declared integration workstream."""
+    if not scope:
+        return []
+    integration = manifest.get('coordination', {}).get('integration')
+    if not isinstance(integration, dict):
+        return []
+    integration_ws = integration.get('workstream')
+    raw_required = integration.get('requiredForPaths')
+    if (
+        not isinstance(integration_ws, str)
+        or not integration_ws
+        or workstream == integration_ws
+        or not isinstance(raw_required, list)
+        or not raw_required
+    ):
+        return []
+    from governance_check import pattern_covered_by
+    from work_start_check import patterns
+    required = patterns(raw_required)
+    return [path for path in scope if any(pattern_covered_by(path, req) for req in required)]
+
+
 def ownership_hint(manifest, workstream, unowned):
     """Name each unowned pattern and the workstreams that do own it."""
     workstreams = manifest['coordination']['workstreams']
+    integration = manifest.get('coordination', {}).get('integration')
+    integration_ws = integration.get('workstream') if isinstance(integration, dict) else None
+    raw_required = integration.get('requiredForPaths') if isinstance(integration, dict) else None
     from governance_check import pattern_covered_by
     from work_start_check import patterns
+    required = patterns(raw_required) if (isinstance(raw_required, list) and raw_required) else []
     parts = []
     for path in unowned[:5]:
-        owners = sorted(name for name, entry in workstreams.items()
-                        if any(pattern_covered_by(path, owner) for owner in patterns(entry.get('ownedPaths', []))))
-        where = f"owned by {', '.join(_safe(o) for o in owners)}" if owners else "owned by no workstream"
+        if (
+            isinstance(integration_ws, str)
+            and integration_ws
+            and workstream != integration_ws
+            and required
+            and any(pattern_covered_by(path, req) for req in required)
+        ):
+            where = f"owned by {_safe(integration_ws)} (integration requiredForPaths)"
+        else:
+            owners = sorted(name for name, entry in workstreams.items()
+                            if any(pattern_covered_by(path, owner) for owner in patterns(entry.get('ownedPaths', []))))
+            where = f"owned by {', '.join(_safe(o) for o in owners)}" if owners else "owned by no workstream"
         parts.append(f"{_safe(path)} ({where})")
     more = f" and {len(unowned) - 5} more" if len(unowned) > 5 else ""
     return (f"path(s) not owned by workstream '{_safe(workstream)}': {'; '.join(parts)}{more}. "
@@ -220,8 +256,10 @@ def scoped_paths(root, workstream, paths, bootstrap_adoption_digest=None):
         except (ObservationError, OSError, ValueError) as error:
             raise ScopeOwnershipError('bootstrap required seed evidence unavailable') from error
         unowned = [path for path in unowned if path not in seeds]
-    if unowned:
-        raise ScopeOwnershipError(ownership_hint(manifest, workstream, unowned))
+    integration_blocked = integration_required_violations(manifest, workstream, scope)
+    rejected = list(dict.fromkeys([*unowned, *integration_blocked]))
+    if rejected:
+        raise ScopeOwnershipError(ownership_hint(manifest, workstream, rejected))
     return scope
 
 

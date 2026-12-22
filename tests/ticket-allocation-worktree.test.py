@@ -761,6 +761,77 @@ class TicketAllocationWorktreeTest(unittest.TestCase):
         self.assertIsNone(receipt["leasePath"])
         self.assertIsNone(receipt["writerEnvironment"])
 
+    def test_integration_required_paths_rejected_in_other_workstreams(self) -> None:
+        manifest_path = self.root / ".governance/manifest.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest["coordination"]["workstreams"]["application"]["ownedPaths"] = ["src/**", "tests/**", "contracts/**"]
+        manifest["coordination"]["workstreams"]["integration"]["ownedPaths"].extend(["tests/test_worker.py", "contracts/**"])
+        manifest["coordination"]["integration"]["requiredForPaths"] = ["tests/test_worker.py", "contracts/**"]
+        manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        self.git("add", ".governance/manifest.json")
+        self.git("commit", "-m", "configure integration requiredForPaths")
+        local = self.git("rev-parse", "HEAD").stdout.strip()
+
+        refused = self.allocate("--path", "tests/test_worker.py")
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("owned by integration", refused.stderr)
+        self.assertIn("integration requiredForPaths", refused.stderr)
+        self.assertFalse((self.root / ".git/new-project-ticket-high-water").exists())
+        self.assertEqual(self.git("branch", "--list", "ticket/*").stdout, "")
+        self.assertFalse((self.root / ".worktrees").exists())
+        self.assertFalse((self.root / ".subactor/leases").exists())
+        self.assertEqual(self.git("rev-parse", "refs/heads/main").stdout.strip(), local)
+
+        sys.path.insert(0, str(self.root / ".governance"))
+        try:
+            import ticket_storage
+            for shared_path in ("tests/test_worker.py", "contracts/api.json"):
+                with self.subTest(shared_path=shared_path):
+                    with self.assertRaisesRegex(
+                        ticket_storage.ScopeOwnershipError,
+                        r"owned by integration \(integration requiredForPaths\)",
+                    ):
+                        ticket_storage.scoped_paths(self.root, "application", [shared_path])
+            self.assertEqual(
+                ticket_storage.scoped_paths(self.root, "application", ["tests/test_other.py"]),
+                ["tests/test_other.py"],
+            )
+            self.assertEqual(
+                ticket_storage.scoped_paths(self.root, "application", ["tests/**"]),
+                ["tests/**"],
+            )
+            self.assertEqual(
+                ticket_storage.scoped_paths(self.root, "integration", ["tests/test_worker.py"]),
+                ["tests/test_worker.py"],
+            )
+        finally:
+            sys.path.remove(str(self.root / ".governance"))
+
+        integration_ok = self.allocate(
+            "--workstream", "integration",
+            "--worktree-slug", "integration-worker-contract",
+            "--path", "tests/test_worker.py",
+        )
+        self.assertEqual(integration_ok.returncode, 0, integration_ok.stdout + integration_ok.stderr)
+
+    def test_refresh_remote_refuses_path_moved_to_integration_required_paths(self) -> None:
+        def setup_remote_requirement(manifest: dict) -> None:
+            manifest["coordination"]["workstreams"]["application"]["ownedPaths"] = ["src/**", "tests/**"]
+            manifest["coordination"]["integration"]["requiredForPaths"] = ["tests/test_worker.py"]
+
+        local, _ = self._prepare_refreshed_manifest_remote(setup_remote_requirement)
+        result = self.allocate("--refresh-remote", "--path", "tests/test_worker.py")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("GOV-TICKET-ALLOCATION-003", result.stderr)
+        self.assertIn("owned by integration", result.stderr)
+        self.assertFalse((self.root / ".git/new-project-ticket-high-water").exists())
+        self.assertEqual(self.git("branch", "--list", "ticket/*").stdout, "")
+        self.assertTrue(not (self.root / ".worktrees").exists() or list((self.root / ".worktrees").iterdir()) == [])
+        self.assertTrue(
+            not (self.root / ".subactor/leases").exists() or list((self.root / ".subactor/leases").iterdir()) == []
+        )
+        self.assertEqual(self.git("rev-parse", "refs/heads/main").stdout.strip(), local)
+
 
 ALLOCATOR = ROOT / "project/new-ticket.sh"
 SOURCE = ALLOCATOR.read_text()
