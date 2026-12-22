@@ -1,0 +1,85 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-553",
+  "summary": "work_start_check: clear verified merged released pending-delta paths",
+  "workstream": "governance",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-553/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "scripts/work_start_check.py",
+    "tests/work_start_test.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "efcef82f2e32d8347ab738f8706d1364265af3c1",
+    "targetBranch": "main",
+    "outcome": "Clear verified merged covered pending-delta paths in work_start_check when terminal receipt, released lease, and clean identical tree content hold (PLF-31546, Fixes #673).",
+    "nonGoals": [
+      "Do not modify, prune, or mutate preserved checkouts, branches, leases, or receipt registries.",
+      "Do not exempt dirty working trees, new commits beyond receipt headSha, unreleased leases, cancelled owner decisions, or diverged/out-of-scope paths."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 25,
+    "budgets": {
+      "maxImplementationFiles": 30,
+      "maxAffectedComponents": 3,
+      "maxPublicInterfaceChanges": 3,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Verify exact canonical released lease, verified non-cancelled merged terminal receipt against observed target_sha, clean peer working tree/index, and per-path tree/index/filesystem equality inside allowedPaths before clearing covered contribution paths read-only, with end-of-inspect revalidation.",
+      "components": [
+        {
+          "name": "governance",
+          "paths": [
+            "scripts/work_start_check.py",
+            "tests/work_start_test.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Restore accepted base efcef82f2e32d8347ab738f8706d1364265af3c1; revert pull request if verification fails."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python3 -m pytest tests/work_start_test.py tests/work_start_controller_test.py tests/governance-v147-regressions.test.py tests/terminal_lease_release_test.py tests/ticket-allocation-worktree.test.py -q",
+          "bash tests/worktree-overlap.test.sh",
+          "python3 packages/wellman/sync_bundled.py --check",
+          "./project/governance-check.sh --actor agent --base origin/main --head HEAD",
+          "wellman check"
+        ],
+        "evidence": "Covered squash-merged paths with verified merged receipt, canonical released lease, and clean identical tree pass positive admission and preserve checkout."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "python3 -m pytest tests/work_start_test.py -k \"terminal_receipt_and_released_lease or terminal_receipt_clears_only or terminal_receipt_exemption_rejects\" -v"
+        ],
+        "evidence": "Dirty/staged/untracked/assume-unchanged bytes, newer commits, unreleased or mismatched leases, cancelled or mismatched receipts, diverged paths, and out-of-scope paths stay blocked."
+      }
+    ]
+  }
+}
