@@ -260,13 +260,13 @@ class TicketAllocationWorktreeTest(unittest.TestCase):
         self.git("add", ".governance/manifest.base.json")
         self.git("commit", "-m", "record base manifest")
         remote = Path(self.temp.name) / "origin.git"
-        self.git("init", "--bare", "--quiet", str(remote))
+        self.git("init", "--bare", "--quiet", "-b", "main", str(remote))
         self.git("remote", "add", "origin", str(remote))
         self.git("push", "--quiet", "origin", "main")
         local = self.git("rev-parse", "HEAD").stdout.strip()
 
         clone = Path(self.temp.name) / "updater"
-        subprocess.run(["git", "clone", "--quiet", str(remote), str(clone)], check=True)
+        subprocess.run(["git", "clone", "--quiet", "-b", "main", str(remote), str(clone)], check=True)
         subprocess.run(["git", "-C", str(clone), "config", "user.name", "Fixture"], check=True)
         subprocess.run(["git", "-C", str(clone), "config", "user.email", "fixture@example.invalid"], check=True)
         manifest_path = clone / ".governance/manifest.json"
