@@ -901,3 +901,21 @@ during linear ticket activity checks (`[ticket-555]`, PR `#812`), emits
 PR `#813`), and ignores bytecode caches in packaging plan test fixtures
 (`[ticket-554]`, PR `#811`). This observation grants neither writer nor merge
 authority.
+### Clearing verified merged released overlap paths (0.20.182)
+
+From `0.20.182`, `scripts/worktree_overlap_check.py` achieves fail-closed parity
+with `ticket-553`: covered paths of preserved clean canonical linked worktrees
+holding a `released` non-frozen canonical lease, a verified non-cancelled
+`merged` terminal receipt matching the exact branch `HEAD` and target branch,
+and identical tree/index/filesystem content inside `allowedPaths` are cleared
+read-only in `contested_paths` (including fallback conflict paths when
+`origin/<target>` is absent) without mutating or deleting preserved checkouts
+(`[ticket-561]`, Planfile `NP-096`). Dirty, staged, untracked, or
+`assume-unchanged` files, commits advancing past receipt `headSha`,
+unreleased/frozen/mismatched leases, cancelled or mismatched receipts, diverged
+target paths, out-of-scope edits, noncanonical checkouts, and symlinks continue
+to fail closed with `GOV-WORKTREE-OVERLAP-001`. This release also bundles merged
+fixes `#815` (`[ticket-557]`, preserving branch-only ticket numbers on first
+native allocation) and `#816` (`[ticket-559]`, allowing untracked Wellman
+scaffold alongside exact committed `.governance/docs.json`). This observation
+grants neither writer nor merge authority.
