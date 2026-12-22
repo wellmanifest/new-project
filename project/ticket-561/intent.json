@@ -1,0 +1,116 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-561",
+  "summary": "Clear verified merged released overlap paths and prepare 0.20.182",
+  "workstream": "governance",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-561/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "scripts/worktree_overlap_check.py",
+    "tests/worktree-overlap-merged-released.test.py",
+    "tests/worktree-overlap.test.sh",
+    "error/GOV-WORKTREE-OVERLAP.md",
+    "VERSION",
+    "CHANGELOG.md",
+    "docs/STANDARD_UPGRADE.md",
+    "governance/manifest.default.json",
+    "governance/manifest.hub.json",
+    "packages/wellman/pyproject.toml"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "75e16c4a9088074e0aa650afff4f559e95d41d32",
+    "targetBranch": "main",
+    "outcome": "Achieve fail-closed parity with ticket-553 in scripts/worktree_overlap_check.py and prepare immutable release 0.20.182 atomically (NP-096).",
+    "nonGoals": [
+      "Do not modify, prune, or mutate preserved checkouts, branches, leases, or receipt registries.",
+      "Do not create or push Git tags from the coding agent, and do not introduce circular imports with work_start_check.py."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 25,
+    "budgets": {
+      "maxImplementationFiles": 30,
+      "maxAffectedComponents": 3,
+      "maxPublicInterfaceChanges": 3,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Implement fail-closed canonical released lease, verified non-cancelled merged terminal receipt, clean checkout, and per-path tree/index/filesystem parity checks with TOCTOU revalidation inside scripts/worktree_overlap_check.py and synchronize 0.20.182 release carriers atomically.",
+      "components": [
+        {
+          "name": "overlap-checker",
+          "paths": [
+            "scripts/worktree_overlap_check.py",
+            "tests/worktree-overlap-merged-released.test.py",
+            "tests/worktree-overlap.test.sh",
+            "error/GOV-WORKTREE-OVERLAP.md"
+          ]
+        },
+        {
+          "name": "governance-release-carriers",
+          "paths": [
+            "VERSION",
+            "CHANGELOG.md",
+            "docs/STANDARD_UPGRADE.md",
+            "governance/manifest.default.json",
+            "governance/manifest.hub.json",
+            "packages/wellman/pyproject.toml"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Restore accepted base 75e16c4a9088074e0aa650afff4f559e95d41d32; revert PR if verification fails."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python3 tests/worktree-overlap-merged-released.test.py",
+          "python3 tests/worktree-bootstrap-overlap.test.py",
+          "python3 tests/worktree-default-base.test.py",
+          "python3 tests/worktree-pending-merge.test.py"
+        ],
+        "evidence": "All merged-released overlap positive and fail-closed negative tests pass without mutating preserved checkouts."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "bash tests/worktree-overlap.test.sh"
+        ],
+        "evidence": "Full overlap test suite passes including new merged-released regression tests."
+      },
+      {
+        "criterion": "AC-03",
+        "commands": [
+          "bash tests/version-parity.test.sh",
+          "python3 tests/standard_release_workflow_test.py",
+          "python3 packages/wellman/sync_bundled.py --check",
+          "python3 scripts/check_required_checks.py",
+          "./project/governance-check.sh --base main"
+        ],
+        "evidence": "Atomic 0.20.182 version parity, release workflow, bundle check, required checks, and governance gate pass cleanly."
+      }
+    ]
+  }
+}

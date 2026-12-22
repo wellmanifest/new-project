@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.20.182] - 2026-12-22
+
+- Clear verified merged, released, clean linked worktree overlap paths in `scripts/worktree_overlap_check.py` (parity with `ticket-553`) when the canonical released lease, verified non-cancelled merged terminal receipt, and identical tree/index/filesystem bytes match inside `allowedPaths` without mutating or removing preserved checkouts. [ticket-561]
+- Preserve branch-only ticket numbers during first native allocation (`#712`, `#815`). [ticket-557]
+- Allow untracked Wellman scaffold bootstrap alongside an exact committed `.governance/docs.json` policy (`#662`, `#816`). [ticket-559]
+
 ## [0.20.181] - 2026-12-22
 
 - Clear verified merged, released, clean linked worktree `pending-delta` path claims in `scripts/work_start_check.py` when the terminal receipt matches the exact worktree HEAD and merge target without deleting or mutating the preserved checkout. [ticket-553]
