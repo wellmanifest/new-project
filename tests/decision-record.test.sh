@@ -9,16 +9,30 @@ PY=python3
 SCRIPT=scripts/decision_record.py
 python3 -B "$ROOT/tests/decision_record_codec_test.py"
 
+read -r REQUIRED_CHECKS_JSON OBSERVED_PASS_JSON FAIL_CHECK_NAME < <(
+  PYTHONPATH="$ROOT/tests" $PY - "$ROOT" <<'PY'
+import json, pathlib, sys
+from required_check_fixture import hosted_check_names
+names = hosted_check_names(pathlib.Path(sys.argv[1]))
+assert names, "governance/required-checks.json must declare hosted checks"
+print(
+    json.dumps(names, separators=(",", ":")),
+    json.dumps([f"{name}=PASS" for name in names], separators=(",", ":")),
+    names[-1],
+)
+PY
+)
+
 good="$TMP/good.dsl"
-cat >"$good" <<'EOF'
+cat >"$good" <<EOF
 DECISION D-031-0007
 TICKET ticket-031
 HEAD_SHA 4116ae07a1c39f2b8d5e1c0a7b3f9d2e6c8a4b10
 CORRELATION_ID new-project-pr-41-ticket-031-4116ae07a1
 ACTOR agent:validator
 APPLIED_RULE P-CORE-015
-INPUT required_checks = ["test","windows-governance"]
-INPUT observed_checks = ["test=PASS","windows-governance=PASS"]
+INPUT required_checks = $REQUIRED_CHECKS_JSON
+INPUT observed_checks = $OBSERVED_PASS_JSON
 INPUT author_login = "tom-sapletta-com"
 INPUT reviewer_login = "ifuri-validator-agent[bot]"
 VERDICT APPROVE AUTHORITY DETERMINISTIC
@@ -33,7 +47,7 @@ test "$($PY $SCRIPT replay "$good")" = "APPROVE"
 
 echo "== divergence: recorded APPROVE but checks failed =="
 bad="$TMP/bad.dsl"
-sed 's/windows-governance=PASS/windows-governance=FAIL/' "$good" >"$bad"
+sed "s/${FAIL_CHECK_NAME}=PASS/${FAIL_CHECK_NAME}=FAIL/" "$good" >"$bad"
 if $PY $SCRIPT validate-dsl "$bad"; then
   echo "expected GOV-DECISION-004" >&2
   exit 1
