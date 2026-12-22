@@ -13,7 +13,9 @@
     "TODO.md",
     "project/TICKETS.md",
     "project/new-ticket.sh",
-    "tests/adoption_legacy_scaffold_test.py"
+    "tests/adoption_legacy_scaffold_test.py",
+    "tests/scaffold_bootstrap_test.py",
+    "tests/bootstrap_upgrade_receipt_test.py"
   ],
   "forbiddenPaths": [
     "project/ticket-*/user-*.md"
@@ -23,7 +25,7 @@
   "conflictsWith": [],
   "integrationTicket": null,
   "delivery": {
-    "acceptedBaseSha": "b4538e82635217a9c4f2dd0ec08c8f4e744cb8ea",
+    "acceptedBaseSha": "a4a76950b89ff09f179cd7344cf9884ce3678c1e",
     "targetBranch": "main",
     "outcome": "Preserve branch-only ticket numbers during first native allocation",
     "nonGoals": [
@@ -45,7 +47,9 @@
           "name": "governance",
           "paths": [
             "project/new-ticket.sh",
-            "tests/adoption_legacy_scaffold_test.py"
+            "tests/adoption_legacy_scaffold_test.py",
+            "tests/scaffold_bootstrap_test.py",
+            "tests/bootstrap_upgrade_receipt_test.py"
           ]
         }
       ],
@@ -57,7 +61,7 @@
         "states": [],
         "evidence": []
       },
-      "rollback": "Restore accepted base b4538e82635217a9c4f2dd0ec08c8f4e744cb8ea; revert pull request if verification fails."
+      "rollback": "Restore accepted base a4a76950b89ff09f179cd7344cf9884ce3678c1e; revert pull request if verification fails."
     },
     "runtimeDependencies": [],
     "validation": [

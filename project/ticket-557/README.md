@@ -15,6 +15,7 @@ Include canonical ticket numbers from preserved branch-only historical ticket re
 
 ## Ryzyka i Uwagi
 - Branch-only ref counting in `refs_highest()` activates strictly under explicit `--bootstrap-adoption-digest` (after `work_start_check.py` verifies exact first adoption, strict integration into `HEAD`, clean state, and zero live leases on those refs).
+- Test-scope extension after #816 retired: added `tests/scaffold_bootstrap_test.py` and `tests/bootstrap_upgrade_receipt_test.py` so pre-existing fixtures with integrated `ticket/003-historical` expect `ticket-004` rather than `ticket-001` per #712.
 
 ## Granica katalogu
 

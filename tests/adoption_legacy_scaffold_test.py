@@ -563,6 +563,8 @@ class BootstrapPrerequisitePlanTest(unittest.TestCase):
         self.assertTrue((second_checkout / "project/ticket-002/intent.json").is_file())
 
     def _prepare_branch_only_history_and_adopt(self, *, committed_floor=False, remote_only=False):
+        subprocess.run(["git", "config", "user.name", "Fixture"], cwd=self.target, check=True)
+        subprocess.run(["git", "config", "user.email", "fixture@example.invalid"], cwd=self.target, check=True)
         (self.target / ".gitignore").write_text("/.worktrees/\n/.subactor/leases/\n", encoding="utf-8")
         self.manifest.write_text(json.dumps({
             "schema": "wellmanifest.manifest/v1",
@@ -588,7 +590,8 @@ class BootstrapPrerequisitePlanTest(unittest.TestCase):
                 subprocess.run(["git", "push", "-q", "origin", f"HEAD:refs/heads/{branch}"],
                                cwd=self.target, check=True)
                 subprocess.run(["git", "switch", "-q", "main"], cwd=self.target, check=True)
-                subprocess.run(["git", "merge", "-q", "--no-ff", branch, "-m", f"merge {branch}"],
+                subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                                "merge", "-q", "--no-ff", branch, "-m", f"merge {branch}"],
                                cwd=self.target, check=True)
                 subprocess.run(["git", "branch", "-D", branch], cwd=self.target, stdout=subprocess.DEVNULL, check=True)
             subprocess.run(["git", "fetch", "-q", "origin"], cwd=self.target, check=True)
@@ -603,7 +606,8 @@ class BootstrapPrerequisitePlanTest(unittest.TestCase):
                 subprocess.run(["git", "-C", str(wt), "-c", "user.name=Fixture",
                                 "-c", "user.email=fixture@example.invalid",
                                 "commit", "-qm", f"branch-only {idx}"], check=True)
-                subprocess.run(["git", "merge", "-q", "--no-ff", branch, "-m", f"merge {branch}"],
+                subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                                "merge", "-q", "--no-ff", branch, "-m", f"merge {branch}"],
                                cwd=self.target, check=True)
         # Ensure preserved ticket refs remain strictly behind main HEAD.
         (self.target / "main-advance.txt").write_text("after legacy\n", encoding="utf-8")
