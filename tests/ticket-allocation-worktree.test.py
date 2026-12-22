@@ -352,6 +352,160 @@ class TicketAllocationWorktreeTest(unittest.TestCase):
             ahead,
         )
 
+    def allocate_raw(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["bash", "project/new-ticket.sh", "--agent", "codex",
+             "--writer-actor", "agent:codex", "--writer-session", "session-fixture", *args],
+            cwd=self.root, text=True, capture_output=True,
+            env={key: value for key, value in os.environ.items() if not key.startswith("GIT_")},
+        )
+
+    def test_from_planfile_id_lookup_auto_refreshes_and_seeds_read_only(self) -> None:
+        (self.root / ".gitignore").write_text("/.worktrees/\n/.subactor/leases/\n/.planfile/\n", encoding="utf-8")
+        self.git("add", ".gitignore")
+        self.git("commit", "-qm", "ignore planfile store")
+
+        def allow_scripts_in_refreshed(manifest: dict) -> None:
+            manifest["coordination"]["workstreams"]["governance"]["ownedPaths"].append("scripts/**")
+
+        local, refreshed = self._prepare_refreshed_manifest_remote(allow_scripts_in_refreshed)
+        sprints_dir = self.root / ".planfile/sprints"
+        sprints_dir.mkdir(parents=True)
+        sprint_payload = {
+            "version": 1,
+            "data": {
+                "sprint": {
+                    "id": "current",
+                    "tickets": {
+                        "NP-094": {
+                            "id": "NP-094",
+                            "contract_version": "planfile.ticket/v1",
+                            "name": "Seed allocator metadata from Planfile ticket",
+                            "status": "open",
+                            "priority": "high",
+                            "labels": ["allocator", "ux", "feature"],
+                            "files": ["project/new-ticket.sh", "scripts/runtime.sh"],
+                            "description": (
+                                "Summary line\n\n## Acceptance criteria\n"
+                                "- [ ] Ingest planfile.ticket/v1 read-only\n"
+                                "- [ ] Seed README.md and intent.json paths\n"
+                            ),
+                            "sync": {
+                                "github": {
+                                    "url": "https://github.com/wellmanifest/new-project/issues/809"
+                                }
+                            },
+                        }
+                    },
+                }
+            },
+        }
+        fast_path = sprints_dir / "current.yaml.fast.json"
+        fast_bytes = json.dumps(sprint_payload, indent=2).encode("utf-8")
+        fast_path.write_bytes(fast_bytes)
+
+        result = self.allocate_raw("--workstream", "governance", "--from-planfile", "NP-094")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        receipt = next(json.loads(line) for line in result.stdout.splitlines() if line.startswith("{"))
+        worktree = Path(receipt["worktreePath"])
+        self.assertEqual(self.git("-C", str(worktree), "rev-parse", "HEAD").stdout.strip(), refreshed)
+        self.assertEqual(self.git("rev-parse", "refs/heads/main").stdout.strip(), local)
+        self.assertEqual(fast_path.read_bytes(), fast_bytes)
+
+        intent = json.loads((worktree / "project/ticket-001/intent.json").read_text(encoding="utf-8"))
+        self.assertEqual(intent["summary"], "Seed allocator metadata from Planfile ticket")
+        self.assertEqual(intent["classification"], {"kind": "FEATURE", "priority": "P1", "origin": "requested"})
+        self.assertIn("project/new-ticket.sh", intent["allowedPaths"])
+        self.assertIn("scripts/runtime.sh", intent["allowedPaths"])
+        readme = (worktree / "project/ticket-001/README.md").read_text(encoding="utf-8")
+        self.assertIn("Seeded read-only from Planfile ticket `NP-094` (https://github.com/wellmanifest/new-project/issues/809)", readme)
+        self.assertIn("- [ ] AC-01: Ingest planfile.ticket/v1 read-only", readme)
+        self.assertIn("- [ ] AC-02: Seed README.md and intent.json paths", readme)
+
+    def test_from_planfile_explicit_file_and_cli_override_precedence(self) -> None:
+        ticket_file = Path(self.temp.name) / "external-ticket.json"
+        ticket_file.write_text(json.dumps({
+            "id": "PLF-404",
+            "contract_version": "planfile.ticket/v1",
+            "name": "Seeded Title Should Be Overridden",
+            "status": "open",
+            "priority": "low",
+            "labels": ["bug"],
+            "files": ["src/from_planfile.py"],
+            "acceptance_criteria": ["First seeded criterion"],
+        }), encoding="utf-8")
+
+        result = self.allocate_raw(
+            "--workstream", "application",
+            "--from-planfile", str(ticket_file),
+            "--title", "Explicit CLI Title",
+            "--priority", "P0",
+            "--path", "src/extra_cli.py",
+            "--worktree-slug", "explicit-override-slug",
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        worktree = self.root / ".worktrees/ticket-001--explicit-override-slug"
+        intent = json.loads((worktree / "project/ticket-001/intent.json").read_text(encoding="utf-8"))
+        self.assertEqual(intent["summary"], "Explicit CLI Title")
+        self.assertEqual(intent["classification"], {"kind": "BUG", "priority": "P0", "origin": "regression"})
+        self.assertIn("src/extra_cli.py", intent["allowedPaths"])
+        self.assertIn("src/from_planfile.py", intent["allowedPaths"])
+        readme = (worktree / "project/ticket-001/README.md").read_text(encoding="utf-8")
+        self.assertIn("- [ ] AC-01: First seeded criterion", readme)
+
+    def test_from_planfile_refuses_unowned_workstream_scope_before_reservation(self) -> None:
+        ticket_file = Path(self.temp.name) / "unowned-scope.json"
+        ticket_file.write_text(json.dumps({
+            "id": "PLF-901",
+            "contract_version": "planfile.ticket/v1",
+            "name": "Frontend change routed to wrong workstream",
+            "status": "open",
+            "priority": "normal",
+            "files": ["frontend/app.ts"],
+        }), encoding="utf-8")
+        local_head = self.git("rev-parse", "HEAD").stdout.strip()
+        result = self.allocate_raw("--workstream", "governance", "--from-planfile", str(ticket_file))
+        self.assertEqual(result.returncode, 5, result.stdout + result.stderr)
+        self.assertIn("GOV-TICKET-ALLOCATION-003", result.stderr)
+        self.assertFalse((self.root / ".git/new-project-ticket-high-water").exists())
+        self.assertEqual(self.git("branch", "--list", "ticket/*").stdout, "")
+        self.assertTrue(not (self.root / ".worktrees").exists() or list((self.root / ".worktrees").iterdir()) == [])
+        self.assertTrue(
+            not (self.root / ".subactor/leases").exists() or list((self.root / ".subactor/leases").iterdir()) == []
+        )
+        self.assertEqual(self.git("rev-parse", "refs/heads/main").stdout.strip(), local_head)
+
+    def test_from_planfile_refuses_missing_invalid_terminal_and_unsafe_paths_before_reservation(self) -> None:
+        sprints_dir = self.root / ".planfile/sprints"
+        sprints_dir.mkdir(parents=True)
+        (sprints_dir / "current.yaml.fast.json").write_text("{}", encoding="utf-8")
+        bad_schema = Path(self.temp.name) / "bad-schema.json"
+        bad_schema.write_text(json.dumps({
+            "id": "PLF-1", "contract_version": "planfile.ticket/v99", "name": "Bad", "status": "open",
+        }), encoding="utf-8")
+        terminal = Path(self.temp.name) / "terminal.json"
+        terminal.write_text(json.dumps({
+            "id": "PLF-2", "contract_version": "planfile.ticket/v1", "name": "Closed", "status": "done",
+        }), encoding="utf-8")
+        traversal = Path(self.temp.name) / "traversal.json"
+        traversal.write_text(json.dumps({
+            "id": "PLF-3", "contract_version": "planfile.ticket/v1", "name": "Unsafe", "status": "open",
+            "files": ["../escape.py"],
+        }), encoding="utf-8")
+        absolute = Path(self.temp.name) / "absolute.json"
+        absolute.write_text(json.dumps({
+            "id": "PLF-4", "contract_version": "planfile.ticket/v1", "name": "Abs", "status": "open",
+            "files": ["/etc/passwd"],
+        }), encoding="utf-8")
+
+        for selector in ("NP-MISSING", str(bad_schema), str(terminal), str(traversal), str(absolute)):
+            with self.subTest(selector=selector):
+                result = self.allocate_raw("--workstream", "application", "--from-planfile", selector)
+                self.assertEqual(result.returncode, 5, result.stdout + result.stderr)
+                self.assertIn("GOV-TICKET-ALLOCATION-003", result.stderr)
+                self.assertFalse((self.root / ".git/new-project-ticket-high-water").exists())
+                self.assertEqual(self.git("branch", "--list", "ticket/*").stdout, "")
+
     def test_nonmatching_primary_alias_is_refused_before_reservation(self) -> None:
         head = self.git("rev-parse", "HEAD").stdout.strip()
         other = self.git("commit-tree", "HEAD^{tree}", "-p", head, "-m", "Other observed commit").stdout.strip()

@@ -1,0 +1,77 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-565",
+  "summary": "Add --from-planfile ticket seeding to new-ticket.sh",
+  "workstream": "governance",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P2",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-565/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "project/new-ticket.sh",
+    "tests/ticket-allocation-worktree.test.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "ab51b96d8947652c811d4c898912879ff164034e",
+    "targetBranch": "main",
+    "outcome": "Support read-only --from-planfile <TICKET_ID_OR_FILE> ingestion in project/new-ticket.sh with automatic --refresh-remote opt-in, CLI override precedence, README/delivery seeding, and fail-closed pre-reservation workstream ownership validation.",
+    "nonGoals": [
+      "Mutating .planfile state or syncing terminal releases during allocation.",
+      "Weakening work-start admission, writer lease fencing, or workstream ownership checks."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 30,
+    "budgets": {
+      "maxImplementationFiles": 2,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Resolve planfile.ticket/v1 metadata read-only from .planfile or an explicit path in project/new-ticket.sh before remote refresh and clone locking, validate classification/paths/ACs fail-closed, preserve explicit CLI flag overrides, run pre-reservation workstream ownership validation, and seed README.md plus delivery.validation.",
+      "components": [
+        {
+          "name": "allocator",
+          "paths": [
+            "project/new-ticket.sh",
+            "tests/ticket-allocation-worktree.test.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Restore accepted base ab51b96d8947652c811d4c898912879ff164034e; revert pull request if verification fails."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "bash tests/ticket-allocation-worktree.test.sh",
+          "bash tests/ticket-radar-allocation.test.sh",
+          "bash tests/governance-scripts.test.sh",
+          "bash ./project/governance-check.sh"
+        ],
+        "evidence": "Allocator, radar, governance-scripts tests and governance-check pass cleanly."
+      }
+    ]
+  }
+}
