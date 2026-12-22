@@ -200,6 +200,7 @@ jobs:
           python3 tests/workstream_unowned_paths_test.py
           python3 tests/secret_detection_test.py
           python3 tests/merge_readiness_check_test.py
+          python3 tests/ci_push_range_test.py
           bash tests/local-ci-publication.test.sh
           bash tests/delivery-cycle.test.sh
           bash tests/governance-fixture-temp.test.sh

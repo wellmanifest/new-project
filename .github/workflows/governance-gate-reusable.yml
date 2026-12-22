@@ -122,6 +122,9 @@ jobs:
           GOVERNANCE_ROOT: ${{ inputs.target-root }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          EVENT_NAME: ${{ github.event_name }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+          PUSH_HEAD_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
           range_arguments=()
@@ -131,6 +134,15 @@ jobs:
               exit 1
             fi
             range_arguments=(--base "$BASE_SHA" --head "$HEAD_SHA")
+          elif [[ "${EVENT_NAME:-}" == "push" \
+              && "${PUSH_BEFORE_SHA:-}" =~ ^[0-9a-f]{40}$ \
+              && "${PUSH_BEFORE_SHA:-}" != "0000000000000000000000000000000000000000" \
+              && "${PUSH_HEAD_SHA:-}" =~ ^[0-9a-f]{40}$ ]]; then
+            if git -C "${GOVERNANCE_ROOT:-.}" cat-file -e "${PUSH_BEFORE_SHA}^{commit}" 2>/dev/null \
+                && git -C "${GOVERNANCE_ROOT:-.}" cat-file -e "${PUSH_HEAD_SHA}^{commit}" 2>/dev/null \
+                && git -C "${GOVERNANCE_ROOT:-.}" merge-base --is-ancestor "$PUSH_BEFORE_SHA" "$PUSH_HEAD_SHA" 2>/dev/null; then
+              range_arguments=(--base "$PUSH_BEFORE_SHA" --head "$PUSH_HEAD_SHA")
+            fi
           fi
           # Resolve only the runtime installed from the independently selected pin.
           runtime_module="$(python -I - <<'PY_GATE_RUNTIME'
