@@ -1,0 +1,72 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-554",
+  "summary": "test(adoption): ignore bytecode caches when copying packaging plan fixtures",
+  "workstream": "governance",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P1",
+    "origin": "regression"
+  },
+  "allowedPaths": [
+    "project/ticket-554/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "tests/adoption_packaging_plan_test.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "efcef82f2e32d8347ab738f8706d1364265af3c1",
+    "targetBranch": "main",
+    "outcome": "Ignore Python bytecode caches and temporary *.pyc.* files when copying fixture directories in tests/adoption_packaging_plan_test.py so parallel test runners do not fail with shutil.Error.",
+    "nonGoals": [
+      "No runtime or production governance script changes outside tests/adoption_packaging_plan_test.py."
+    ],
+    "complexity": "XS",
+    "estimatedMinutes": 10,
+    "budgets": {
+      "maxImplementationFiles": 30,
+      "maxAffectedComponents": 3,
+      "maxPublicInterfaceChanges": 3,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Filter __pycache__, *.pyc, *.pyo, and *.pyc.* via shutil.ignore_patterns in HistoricalPythonAdopterTest.setUpClass matching tests/ci-pr-range.test.py.",
+      "components": [
+        {
+          "name": "governance",
+          "paths": [
+            "tests/adoption_packaging_plan_test.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Restore accepted base efcef82f2e32d8347ab738f8706d1364265af3c1; revert pull request if verification fails."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "bash tests/adoption-packaging-plan.test.sh",
+          "./project/governance-check.sh --actor agent --base origin/main --head HEAD"
+        ],
+        "evidence": "HistoricalPythonAdopterTest including test_source_fixture_excludes_bytecode_caches and GOV-PASS succeed."
+      }
+    ]
+  }
+}

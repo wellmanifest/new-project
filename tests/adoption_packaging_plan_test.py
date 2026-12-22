@@ -21,6 +21,7 @@ from unittest.mock import patch
 sys.dont_write_bytecode = True
 
 ROOT = Path(__file__).resolve().parents[1]
+_FIXTURE_COPY_IGNORE = shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo", "*.pyc.*")
 
 RICH_PYPROJECT_TEMPLATE = """# Historical adopter packaging metadata (modeled on subactor/autonom)
 [build-system]
@@ -113,8 +114,9 @@ class HistoricalPythonAdopterTest(unittest.TestCase):
 
         cls.source = cls.base / "standard"
         cls.source.mkdir(parents=True, exist_ok=True)
+        # Copy tracked fixture trees without transient parallel bytecode caches.
         for directory in ("governance", "scripts", "error"):
-            shutil.copytree(ROOT / directory, cls.source / directory)
+            shutil.copytree(ROOT / directory, cls.source / directory, ignore=_FIXTURE_COPY_IGNORE)
         (cls.source / "project").mkdir(parents=True, exist_ok=True)
         for item in (ROOT / "project").iterdir():
             if item.is_file():
@@ -605,6 +607,24 @@ class HistoricalPythonAdopterTest(unittest.TestCase):
         rc, _ = self.run_upgrade()
         self.assertEqual(rc, 0)
         self.assertEqual((self.target / "pyproject.toml").read_bytes(), expected)
+
+    def test_source_fixture_excludes_bytecode_caches(self):
+        scripts_copy = self.source / "scripts"
+        self.assertFalse((scripts_copy / "__pycache__").exists())
+        self.assertEqual(list(scripts_copy.rglob("*.pyc*")), [])
+        self.assertEqual(list(scripts_copy.rglob("*.pyo")), [])
+
+        probe_src = self.base / "bytecode-probe-src"
+        probe_dst = self.base / "bytecode-probe-dst"
+        (probe_src / "__pycache__").mkdir(parents=True, exist_ok=True)
+        (probe_src / "keep.py").write_text("VALUE = 1\n", encoding="utf-8")
+        (probe_src / "stale.pyc").write_bytes(b"\x00")
+        (probe_src / "stale.pyo").write_bytes(b"\x00")
+        (probe_src / "__pycache__" / "ticket_activity.cpython-313.pyc.12345").write_bytes(b"\x00")
+
+        shutil.copytree(probe_src, probe_dst, ignore=_FIXTURE_COPY_IGNORE)
+        copied = sorted(p.relative_to(probe_dst).as_posix() for p in probe_dst.rglob("*"))
+        self.assertEqual(copied, ["keep.py"])
 
 
 if __name__ == "__main__":
