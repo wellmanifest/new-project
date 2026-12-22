@@ -21,3 +21,10 @@ Dodanie brakującego punktu wejścia katalogu błędów `errors/README.md` wymag
 Ten katalog przechowuje minimalny kontrakt i opcjonalne decyzje. Surowe logi
 pozostają poza śledzonym repozytorium; Git zapisuje tylko skrót wyniku i
 referencję do receiptu.
+
+## Weryfikacja
+
+- 26/26 względnych linków w `errors/README.md` wskazuje istniejące pliki.
+- `wellman check` nie zgłasza już `GOV-LOGS-MISSING`.
+- Pierwszy bieg CI (`17336863`) zakończył `test` i `windows-governance` jako `SUCCESS`; `onedev/local-verify` trafił na wyścig `couldn't find remote ref refs/pull/828/head` 12 s po utworzeniu PR (ref istnieje już na `origin`).
+
