@@ -889,3 +889,15 @@ marked `dirty` in inventory; modified or staged bootstrap files, foreign dirty
 overlaps, unpublished locks, moved `HEAD`, non-adoption peers, noncanonical
 checkouts, and symlinked paths continue to fail closed with `GOV-WORKTREE-OVERLAP-001`.
 This observation grants neither writer nor merge authority.
+### Clearing verified merged released pending-delta paths (0.20.181)
+
+From `0.20.181`, `scripts/work_start_check.py` clears stale `pending-delta`
+claims for linked worktrees whose lease phase is `released`, working tree is
+clean, and recorded terminal receipt matches the exact worktree `HEAD` and
+target branch without deleting or mutating preserved foreign checkouts
+(`[ticket-553]`, PR `#810`). This release also batches parent verification
+during linear ticket activity checks (`[ticket-555]`, PR `#812`), emits
+`writerEnvironment` in `project/new-ticket.sh` JSON output (`[ticket-556]`,
+PR `#813`), and ignores bytecode caches in packaging plan test fixtures
+(`[ticket-554]`, PR `#811`). This observation grants neither writer nor merge
+authority.
