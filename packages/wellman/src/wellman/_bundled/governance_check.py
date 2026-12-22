@@ -1430,6 +1430,43 @@ def changed_paths(root: Path, base: str | None, head: str, explicit: list[str],
         raise RuntimeError("Git could not determine the changed-path set") from error
 
 
+def uncommitted_worktree_paths(root: Path) -> list[str]:
+    """Return tracked-dirty or untracked repo-relative paths excluded by committed --base...HEAD diffs."""
+    try:
+        tracked = git_output(root, ["diff", "--name-only", "-z", "HEAD"])
+        untracked = git_output(root, ["ls-files", "--others", "--exclude-standard", "-z"])
+    except (subprocess.CalledProcessError, FileNotFoundError, OSError):
+        return []
+    raw_paths = (tracked + untracked).decode("utf-8", "surrogateescape").split("\0")
+    return sorted({
+        path for path in raw_paths
+        if path and not path.startswith(".subactor/cache/")
+    })
+
+
+def warn_uncommitted_excluded_by_base(args: argparse.Namespace, root: Path) -> None:
+    """Warn on stderr when explicit --base skips staged or working-tree changes."""
+    if (
+        not args.base
+        or args.changed_file
+        or getattr(args, "include_worktree", False)
+        or args.head != "HEAD"
+        or args.actor == "ci"
+    ):
+        return
+    uncommitted = uncommitted_worktree_paths(root)
+    if not uncommitted:
+        return
+    preview = ", ".join(uncommitted[:5])
+    extra = f" (+{len(uncommitted) - 5} more)" if len(uncommitted) > 5 else ""
+    print(
+        f"governance-check: warning: --base {args.base} validates committed {args.base}...HEAD only; "
+        f"{len(uncommitted)} uncommitted path(s) were not checked ({preview}{extra}). "
+        "Run ./project/governance-check.sh without --base (or pass --changed-file) before committing.",
+        file=sys.stderr,
+    )
+
+
 def check_history_order(
     root: Path,
     base: str | None,
@@ -5945,6 +5982,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.infer_ticket_base and args.base is None and not args.changed_file:
         args.base = infer_ticket_branch_base(root, manifest_path, args.head, report)
         args.include_worktree = bool(args.base) and args.head == "HEAD"
+    warn_uncommitted_excluded_by_base(args, root)
 
     if cache_allowed and manifest_path and manifest_path.is_file():
         cache_key = compute_preflight_cache_key(

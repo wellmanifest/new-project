@@ -1,0 +1,108 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-566",
+  "summary": "Enforce integration requiredForPaths in scope admission and warn when --base excludes uncommitted changes",
+  "workstream": "governance",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P1",
+    "origin": "regression"
+  },
+  "allowedPaths": [
+    "project/ticket-566/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "scripts/ticket_storage.py",
+    "project/new-ticket.sh",
+    "scripts/governance_check.py",
+    "packages/wellman/src/wellman/_bundled/governance_check.py",
+    "error/GOV-INTENT.md",
+    "tests/ticket-allocation-worktree.test.py",
+    "tests/ticket_branch_base_test.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "f7aeff5886e4a93ebb6040001a0fee81475ced99",
+    "targetBranch": "main",
+    "outcome": "Enforce integration requiredForPaths in scope admission and warn when --base excludes uncommitted changes (#721)",
+    "nonGoals": [
+      "Changes to scripts/work_start_check.py or foreign writer branches such as ticket/564."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 25,
+    "budgets": {
+      "maxImplementationFiles": 30,
+      "maxAffectedComponents": 3,
+      "maxPublicInterfaceChanges": 3,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Enforce coordination.integration.requiredForPaths inside ticket_storage.integration_required_violations (reused by scoped_paths and new-ticket.sh PYREFRESHEDSCOPE) and emit a stderr warning in governance_check.py when explicit --base excludes uncommitted worktree paths.",
+      "components": [
+        {
+          "name": "governance",
+          "paths": [
+            "scripts/ticket_storage.py",
+            "project/new-ticket.sh",
+            "scripts/governance_check.py",
+            "packages/wellman/src/wellman/_bundled/governance_check.py",
+            "error/GOV-INTENT.md",
+            "tests/ticket-allocation-worktree.test.py",
+            "tests/ticket_branch_base_test.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Restore accepted base f7aeff5886e4a93ebb6040001a0fee81475ced99; revert pull request if verification fails."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "GIT_CONFIG_GLOBAL=/dev/null bash tests/ticket-allocation-worktree.test.sh",
+          "GIT_CONFIG_GLOBAL=/dev/null bash tests/governance-scripts.test.sh"
+        ],
+        "evidence": "Admission and refreshed-target scope checks reject integration.requiredForPaths outside the integration workstream before reservation."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "GIT_CONFIG_GLOBAL=/dev/null python3 tests/ticket_branch_base_test.py"
+        ],
+        "evidence": "Explicit --base warns on stderr when uncommitted paths exist and bundled governance_check.py parity holds."
+      },
+      {
+        "criterion": "AC-03",
+        "commands": [
+          "bash ./project/governance-check.sh"
+        ],
+        "evidence": "error/GOV-INTENT.md documents running ./project/governance-check.sh without --base before commit."
+      },
+      {
+        "criterion": "AC-04",
+        "commands": [
+          "GIT_CONFIG_GLOBAL=/dev/null python3 tests/scaffold_bootstrap_test.py",
+          "GIT_CONFIG_GLOBAL=/dev/null bash tests/governance-v145-regressions.test.sh",
+          "GIT_CONFIG_GLOBAL=/dev/null bash tests/worktree-overlap.test.sh",
+          "bash ./project/governance-check.sh"
+        ],
+        "evidence": "All regression suites and GOV-PASS pass on HEAD."
+      }
+    ]
+  }
+}

@@ -113,6 +113,35 @@ class TicketBranchBaseTest(unittest.TestCase):
                 gc.main(base_args + extra)
         self.assertEqual(seen, [(self.base, True), (self.base, False), (self.base, False), (None, False)])
 
+    def test_explicit_base_warns_when_uncommitted_changes_exist(self):
+        def run_main(*extra):
+            err = io.StringIO()
+            base_args = ["--root", str(self.root), "--manifest", "manifest.json", "--no-cache", "--format", "json"]
+            with patch.object(gc, "run_governance_checks", return_value=None), patch.object(gc, "write_report"), \
+                    patch.object(gc, "load_manifest", return_value={}), \
+                    redirect_stderr(err):
+                gc.main(base_args + list(extra))
+            return err.getvalue()
+
+        # Clean tree emits no warning even with explicit --base.
+        self.assertNotIn("warning: --base", run_main("--base", self.base))
+
+        # Staged and untracked work triggers the warning for explicit --base runs.
+        (self.root / "staged.py").write_text("staged = True\n")
+        self.git("add", "staged.py")
+        (self.root / "untracked.py").write_text("untracked = True\n")
+
+        warn_err = run_main("--base", self.base)
+        self.assertIn(f"warning: --base {self.base}", warn_err)
+        self.assertIn("staged.py", warn_err)
+        self.assertIn("untracked.py", warn_err)
+        self.assertIn("./project/governance-check.sh", warn_err)
+
+        # CI actor, explicit --changed-file, and inferred local runs stay quiet.
+        self.assertNotIn("warning: --base", run_main("--base", self.base, "--actor", "ci"))
+        self.assertNotIn("warning: --base", run_main("--base", self.base, "--changed-file", "staged.py"))
+        self.assertNotIn("warning: --base", run_main("--infer-ticket-base"))
+
     def test_managed_wrappers_request_inference(self):
         for name in ("project/governance-check.sh", "project/governance-check.bat"):
             text = (ROOT / name).read_text()
