@@ -674,14 +674,9 @@ class UntrackedScaffoldTest(BootstrapTest):
 
     untracked_scaffold = True
 
-
-class UntrackedScaffoldWithDocsPolicyBootstrapTest(BootstrapTest):
-    """Untracked legacy scaffold with an exact committed .governance/docs.json policy."""
-
-    untracked_scaffold = True
-    committed_docs_policy = True
-
-    def test_committed_docs_policy_bytes_preserved_and_excluded_from_bootstrap_receipt(self):
+    def test_committed_docs_policy_allows_real_first_allocation_and_preserves_bytes(self):
+        self.committed_docs_policy = True
+        self.setUp()
         receipt_data = json.loads(self.receipt.read_text())
         self.assertNotIn('.governance/docs.json', receipt_data['files'])
         docs_bytes = (self.target / '.governance/docs.json').read_bytes()
@@ -689,6 +684,13 @@ class UntrackedScaffoldWithDocsPolicyBootstrapTest(BootstrapTest):
         self.assertEqual((self.target / '.governance/docs.json').read_bytes(), docs_bytes)
         wt = self.target / ('.worktrees/' + self.expected_ticket + '--adoption')
         self.assertEqual((wt / '.governance/docs.json').read_bytes(), docs_bytes)
+
+    def test_committed_docs_policy_modification_refuses_real_first_allocation(self):
+        self.committed_docs_policy = True
+        self.setUp()
+        (self.target / '.governance/docs.json').write_text('{"modified": true}\n')
+        result, _ = self.observation(self.checksum())
+        self.assertNotEqual(result.returncode, 0)
 
 
 class StandardIdScaffoldBootstrapTest(unittest.TestCase):
