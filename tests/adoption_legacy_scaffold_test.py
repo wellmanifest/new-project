@@ -5,6 +5,7 @@ import io
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -560,6 +561,186 @@ class BootstrapPrerequisitePlanTest(unittest.TestCase):
         self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
         second_checkout = self.target / ".worktrees/ticket-002--followup"
         self.assertTrue((second_checkout / "project/ticket-002/intent.json").is_file())
+
+    def _prepare_branch_only_history_and_adopt(self, *, committed_floor=False, remote_only=False):
+        (self.target / ".gitignore").write_text("/.worktrees/\n/.subactor/leases/\n", encoding="utf-8")
+        self.manifest.write_text(json.dumps({
+            "schema": "wellmanifest.manifest/v1",
+            "standard": {"id": "profile:baseline", "version": "0.20.168"},
+        }, indent=4) + "\n", encoding="utf-8")
+        if committed_floor:
+            floor_dir = self.target / "project/ticket-005"
+            floor_dir.mkdir(parents=True)
+            (floor_dir / "README.md").write_text("# Ticket 005\n", encoding="utf-8")
+        self.commit_target()
+
+        bare_remote = self.root / "origin-docs.git"
+        if remote_only:
+            subprocess.run(["git", "init", "--quiet", "--bare", str(bare_remote)], check=True)
+            subprocess.run(["git", "remote", "set-url", "origin", str(bare_remote)], cwd=self.target, check=True)
+            for idx, slug in ((1, "remote-doc"), (2, "remote-catalog")):
+                branch = f"ticket/{idx:03d}-{slug}"
+                subprocess.run(["git", "switch", "-qc", branch], cwd=self.target, check=True)
+                (self.target / f"doc-{idx}.md").write_text(f"doc {idx}\n", encoding="utf-8")
+                subprocess.run(["git", "add", f"doc-{idx}.md"], cwd=self.target, check=True)
+                subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                                "commit", "-qm", f"branch-only {idx}"], cwd=self.target, check=True)
+                subprocess.run(["git", "push", "-q", "origin", f"HEAD:refs/heads/{branch}"],
+                               cwd=self.target, check=True)
+                subprocess.run(["git", "switch", "-q", "main"], cwd=self.target, check=True)
+                subprocess.run(["git", "merge", "-q", "--no-ff", branch, "-m", f"merge {branch}"],
+                               cwd=self.target, check=True)
+                subprocess.run(["git", "branch", "-D", branch], cwd=self.target, stdout=subprocess.DEVNULL, check=True)
+            subprocess.run(["git", "fetch", "-q", "origin"], cwd=self.target, check=True)
+        else:
+            for idx, slug in ((1, "first-legacy"), (2, "second-legacy")):
+                branch = f"ticket/{idx:03d}-{slug}"
+                wt = self.target / f".worktrees/ticket-{idx:03d}--{slug}"
+                subprocess.run(["git", "worktree", "add", "-q", "-b", branch, str(wt), "main"],
+                               cwd=self.target, check=True)
+                (wt / f"legacy-{idx}.txt").write_text(f"legacy {idx}\n", encoding="utf-8")
+                subprocess.run(["git", "-C", str(wt), "add", f"legacy-{idx}.txt"], check=True)
+                subprocess.run(["git", "-C", str(wt), "-c", "user.name=Fixture",
+                                "-c", "user.email=fixture@example.invalid",
+                                "commit", "-qm", f"branch-only {idx}"], check=True)
+                subprocess.run(["git", "merge", "-q", "--no-ff", branch, "-m", f"merge {branch}"],
+                               cwd=self.target, check=True)
+        # Ensure preserved ticket refs remain strictly behind main HEAD.
+        (self.target / "main-advance.txt").write_text("after legacy\n", encoding="utf-8")
+        self.commit_target()
+        if remote_only:
+            subprocess.run(["git", "push", "-q", "origin", "HEAD:main"], cwd=self.target, check=True)
+        self.save_plan()
+
+        # Materialize a shared fixture clone carrying working-tree project/new-ticket.sh
+        # so the real adopter installs the candidate allocator before commit too.
+        source_repo = self.root / "source-standard"
+        if not source_repo.exists():
+            subprocess.run(["git", "clone", "--quiet", "--shared", "--no-hardlinks", str(ROOT), str(source_repo)],
+                           check=True)
+            shutil.copy2(ROOT / "project/new-ticket.sh", source_repo / "project/new-ticket.sh")
+            shutil.copy2(ROOT / "scripts/create_adoption_lock.py", source_repo / "scripts/create_adoption_lock.py")
+            subprocess.run(["git", "-C", str(source_repo), "config", "user.name", "Fixture"], check=True)
+            subprocess.run(["git", "-C", str(source_repo), "config", "user.email", "fixture@example.invalid"], check=True)
+            subprocess.run(["git", "-C", str(source_repo), "add", "project/new-ticket.sh", "scripts/create_adoption_lock.py"],
+                           check=True)
+            subprocess.run(["git", "-C", str(source_repo), "commit", "-q", "--allow-empty", "-m", "Fixture candidate allocator"],
+                           check=True)
+        source_rev = subprocess.check_output(["git", "-C", str(source_repo), "rev-parse", "HEAD"], text=True).strip()
+
+        spec = importlib.util.spec_from_file_location("branch_only_adopter", source_repo / "scripts/create_adoption_lock.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        arguments = ["--target-root", str(self.target), "--source-revision", source_rev,
+                     "--migrate-wellman-scaffold", "--upgrade",
+                     "--bootstrap-prerequisites-plan", str(self.plan_path)]
+        with patch.object(module, "verify_publication_evidence"):
+            self.assertEqual(module.main(arguments), 0)
+
+        return subprocess.check_output(
+            [sys.executable, "-B", "-c",
+             "import sys;from pathlib import Path;sys.path.insert(0,'.governance');"
+             "import work_start_check;print(work_start_check.dirty_observation(Path('.'))[1])"],
+            cwd=self.target, text=True,
+        ).strip()
+
+    def test_first_native_allocation_preserves_branch_only_tickets_and_reserves_003(self):
+        checksum = self._prepare_branch_only_history_and_adopt()
+        result = subprocess.run(
+            ["bash", "project/new-ticket.sh", "--title", "First native ticket",
+             "--agent", "fixture", "--workstream", "governance", "--path", ".governance/**",
+             "--worktree-slug", "first-native", "--bootstrap-adoption-digest", checksum],
+            cwd=self.target, capture_output=True, text=True, timeout=60,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        receipt = next(json.loads(line) for line in result.stdout.splitlines()
+                       if line.startswith("{") and "new-project.ticket-allocation-result/v1" in line)
+        self.assertEqual(receipt["ticket"], "ticket-003")
+        self.assertEqual((self.target / ".git/new-project-ticket-high-water").read_text().strip(), "3")
+        self.assertTrue((self.target / ".worktrees/ticket-003--first-native/project/ticket-003/intent.json").is_file())
+        for idx, slug in ((1, "first-legacy"), (2, "second-legacy")):
+            wt = self.target / f".worktrees/ticket-{idx:03d}--{slug}"
+            self.assertTrue(wt.is_dir())
+            self.assertFalse((wt / f"project/ticket-{idx:03d}").exists())
+            self.assertEqual(
+                subprocess.check_output(["git", "-C", str(wt), "branch", "--show-current"], text=True).strip(),
+                f"ticket/{idx:03d}-{slug}",
+            )
+
+        # Normal file-backed follow-up allocation advances cleanly to 004.
+        second = subprocess.run(
+            ["bash", "project/new-ticket.sh", "--title", "Second native ticket",
+             "--agent", "fixture", "--workstream", "governance", "--path", ".benchmarks/**",
+             "--worktree-slug", "second-native"],
+            cwd=self.target, capture_output=True, text=True, timeout=60,
+        )
+        self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
+        second_receipt = next(json.loads(line) for line in second.stdout.splitlines()
+                              if line.startswith("{") and "new-project.ticket-allocation-result/v1" in line)
+        self.assertEqual(second_receipt["ticket"], "ticket-004")
+
+    def test_first_native_allocation_preserves_committed_ticket_floor_above_branch_only_refs(self):
+        checksum = self._prepare_branch_only_history_and_adopt(committed_floor=True)
+        result = subprocess.run(
+            ["bash", "project/new-ticket.sh", "--title", "Above committed floor",
+             "--agent", "fixture", "--workstream", "governance", "--path", ".governance/**",
+             "--worktree-slug", "above-floor", "--bootstrap-adoption-digest", checksum],
+            cwd=self.target, capture_output=True, text=True, timeout=60,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        receipt = next(json.loads(line) for line in result.stdout.splitlines()
+                       if line.startswith("{") and "new-project.ticket-allocation-result/v1" in line)
+        self.assertEqual(receipt["ticket"], "ticket-006")
+
+    def test_first_native_allocation_counts_remote_branch_only_ticket_refs(self):
+        checksum = self._prepare_branch_only_history_and_adopt(remote_only=True)
+        result = subprocess.run(
+            ["bash", "project/new-ticket.sh", "--title", "After remote refs",
+             "--agent", "fixture", "--workstream", "governance", "--path", ".governance/**",
+             "--worktree-slug", "after-remote", "--bootstrap-adoption-digest", checksum],
+            cwd=self.target, capture_output=True, text=True, timeout=60,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        receipt = next(json.loads(line) for line in result.stdout.splitlines()
+                       if line.startswith("{") and "new-project.ticket-allocation-result/v1" in line)
+        self.assertEqual(receipt["ticket"], "ticket-003")
+
+    def test_first_native_allocation_rejects_nonintegrated_or_actively_owned_branch_only_refs(self):
+        checksum = self._prepare_branch_only_history_and_adopt()
+        leases = self.target / ".subactor/leases"
+        leases.mkdir(parents=True, exist_ok=True)
+        future_iso = "2099-01-01T00:00:00Z"
+        lease_file = leases / "ticket-002--second-legacy.json"
+        lease_file.write_text(json.dumps({
+            "branchRef": "refs/heads/ticket/002-second-legacy",
+            "expiresAt": future_iso,
+        }), encoding="utf-8")
+        leased = subprocess.run(
+            ["bash", "project/new-ticket.sh", "--title", "Blocked by active lease",
+             "--agent", "fixture", "--workstream", "governance", "--path", ".governance/**",
+             "--worktree-slug", "blocked-lease", "--bootstrap-adoption-digest", checksum],
+            cwd=self.target, capture_output=True, text=True, timeout=60,
+        )
+        self.assertNotEqual(leased.returncode, 0)
+        self.assertFalse((self.target / ".git/new-project-ticket-high-water").exists())
+        self.assertFalse((self.target / ".worktrees/ticket-003--blocked-lease").exists())
+
+        lease_file.unlink()
+        wt2 = self.target / ".worktrees/ticket-002--second-legacy"
+        (wt2 / "unmerged.txt").write_text("unmerged work\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(wt2), "add", "unmerged.txt"], check=True)
+        subprocess.run(["git", "-C", str(wt2), "-c", "user.name=Fixture",
+                        "-c", "user.email=fixture@example.invalid",
+                        "commit", "-qm", "unmerged commit"], check=True)
+        nonintegrated = subprocess.run(
+            ["bash", "project/new-ticket.sh", "--title", "Blocked by unmerged branch",
+             "--agent", "fixture", "--workstream", "governance", "--path", ".governance/**",
+             "--worktree-slug", "blocked-unmerged", "--bootstrap-adoption-digest", checksum],
+            cwd=self.target, capture_output=True, text=True, timeout=60,
+        )
+        self.assertNotEqual(nonintegrated.returncode, 0)
+        self.assertFalse((self.target / ".git/new-project-ticket-high-water").exists())
+        self.assertFalse((self.target / ".worktrees/ticket-003--blocked-unmerged").exists())
 
     def loaded_adopter(self):
         spec = importlib.util.spec_from_file_location("race_checked_adopter", SCRIPT)

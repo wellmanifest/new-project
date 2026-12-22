@@ -755,10 +755,18 @@ fi
 
 # A ticket number taken on a branch is invisible on disk in another worktree.
 # Consult every local and fetched remote branch known to this clone.
+# During exact first native adoption (--bootstrap-adoption-digest), preserved
+# historical ticket branches may predate committed project/ticket-* trees, so
+# also include canonical ticket numbers from preserved historical ticket refs.
 refs_highest() {
   local highest_ref=0 ref number decimal
   while read -r ref; do
     [[ -n "$ref" ]] || continue
+    if [[ -n "$BOOTSTRAP_ADOPTION_DIGEST" ]] \
+      && [[ "$ref" =~ ^refs/(heads|remotes/[^/]+)/ticket/([0-9]{3,})-[a-z0-9]+(-[a-z0-9]+)*$ ]]; then
+      decimal=$((10#${BASH_REMATCH[2]}))
+      (( decimal > highest_ref )) && highest_ref=$decimal
+    fi
     while read -r number; do
       decimal=$((10#$number))
       (( decimal > highest_ref )) && highest_ref=$decimal
