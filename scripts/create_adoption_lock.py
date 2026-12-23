@@ -2224,6 +2224,8 @@ def validate_wellman_scaffold(target_root: Path, files: list[dict[str, object]])
         return
     # A baseline registration is not a complete native adoption. Accept only
     # its closed seven-file inventory, already committed at the target HEAD.
+    # Early registrations did not list GEMINI.md; the file itself must still be
+    # committed and unchanged there, like every other registered path.
     legacy_paths = {
         "AGENTS.md", "GEMINI.md", ".governance/manifest.json",
         ".governance/standard-requirements.json", ".governance/standard-packs.json",
@@ -2242,7 +2244,7 @@ def validate_wellman_scaffold(target_root: Path, files: list[dict[str, object]])
             and standard["publicationStatus"] == "published"
             and isinstance(standard["version"], str) and VERSION_PATTERN.fullmatch(standard["version"])
             and isinstance(standard["sourceRevision"], str) and re.fullmatch(r"[0-9a-f]{40}", standard["sourceRevision"])
-            and isinstance(managed, dict) and set(managed) == legacy_paths
+            and isinstance(managed, dict) and set(managed) in (legacy_paths, legacy_paths - {"GEMINI.md"})
         ):
             raise ValueError("not the closed legacy inventory")
         for relative in sorted(legacy_paths | {".governance/manifest.lock.json"}):
@@ -2260,7 +2262,9 @@ def validate_wellman_scaffold(target_root: Path, files: list[dict[str, object]])
             if committed.returncode or committed.stdout != content:
                 raise ValueError("registration differs from committed target bytes")
     except (OSError, ValueError, TypeError, KeyError) as error:
-        raise SystemExit("Wellman scaffold migration refuses existing native adoption evidence or invalid legacy registration") from error
+        reason = str(error) if type(error) is ValueError else "unreadable registration"
+        raise SystemExit("Wellman scaffold migration refuses existing native adoption evidence or "
+                         f"invalid legacy registration: {reason}") from error
 
 
 BOOTSTRAP_RECEIPT = ".subactor/receipts/bootstrap-adoption.json"
@@ -2333,6 +2337,7 @@ def bootstrap_preserved_worktrees_plan(target_root: Path, external: Path) -> tup
 def bootstrap_refresh_observation(root: Path, names: set[str]) -> tuple[dict, dict]:
     """Observe the original, never-allocated clone; acquire no authority."""
     from work_start_check import (ObservationError, bootstrap_historical_refs,
+                                 bootstrap_prior_reservation,
                                  bootstrap_scaffold_at_head,
                                  bootstrap_preserved_worktrees, unchanged_committed_legacy_carriers)
 
@@ -2360,9 +2365,10 @@ def bootstrap_refresh_observation(root: Path, names: set[str]) -> tuple[dict, di
     common = os.fsdecode(plan_git(root, "rev-parse", "--path-format=absolute", "--git-common-dir")).strip()
     if receipt["baseSha"] != observation["head"] or receipt["commonGitDir"] != common:
         raise SystemExit("bootstrap refresh requires the original clone and HEAD")
-    high_water = Path(common) / "new-project-ticket-high-water"
-    if high_water.exists() or high_water.is_symlink():
-        raise SystemExit("bootstrap refresh is first-allocation only")
+    try:
+        observation["priorReservation"] = bootstrap_prior_reservation(root, observation["head"], common)
+    except ObservationError as error:
+        raise SystemExit(f"bootstrap refresh is first-allocation only: {error}") from error
     kind = receipt.get("bootstrapKind", "legacy-scaffold")
     if kind == "fresh":
         committed = plan_git(root, "ls-tree", "-r", "--name-only", observation["head"], "--", ".governance")

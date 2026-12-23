@@ -103,6 +103,28 @@ class LegacyScaffoldMigrationTest(unittest.TestCase):
             self.assertEqual((self.target / relative).read_bytes(), before[relative])
         self.assertTrue((self.target / "project/new-ticket.sh").is_file())
 
+    def test_registration_without_gemini_requires_the_committed_file(self):
+        lock, document = self.committed_legacy_lock()
+        del document["managedFiles"]["GEMINI.md"]
+        lock.write_text(json.dumps(document))
+        self.commit_target()
+        gemini = self.target / "GEMINI.md"
+        committed = gemini.read_bytes()
+        gemini.write_text("changed\n")
+        before = self.contents()
+        result = self.run_adopter("--upgrade", "--migrate-wellman-scaffold")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("registration differs from committed target bytes", result.stderr)
+        self.assertEqual(self.contents(), before)
+        gemini.unlink()
+        result = self.run_adopter("--upgrade", "--migrate-wellman-scaffold")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("unreadable registration", result.stderr)
+        gemini.write_bytes(committed)
+        result = self.run_adopter("--upgrade", "--migrate-wellman-scaffold")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue((self.target / "project/new-ticket.sh").is_file())
+
     def test_committed_legacy_ticket_carrier_migrates(self):
         carrier = {
             "activeStatuses": ["IN_PROGRESS", "open"],
@@ -158,7 +180,7 @@ class LegacyScaffoldMigrationTest(unittest.TestCase):
                 elif change == "extra-managed":
                     doc["managedFiles"][".governance/native.py"] = "b" * 64
                 elif change == "missing-managed":
-                    del doc["managedFiles"]["GEMINI.md"]
+                    del doc["managedFiles"][".governance/docs.json"]
                 elif change == "invalid-digest":
                     doc["managedFiles"]["GEMINI.md"] = 12
                 elif change == "native-standard":

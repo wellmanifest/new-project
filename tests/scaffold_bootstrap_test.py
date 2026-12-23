@@ -304,7 +304,8 @@ with patch.object(checker, 'worktrees', side_effect=observe):
 
     def test_integrated_refs_do_not_hide_native_reservation(self):
         self.command(self.target, 'git', 'branch', 'ticket/003-historical', self.historical)
-        (self.target / '.git/new-project-ticket-high-water').write_text('4\n')
+        # Above every committed carrier, as a native allocation always reserves.
+        (self.target / '.git/new-project-ticket-high-water').write_text('8\n')
         result, _ = self.observation(self.checksum())
         self.assertNotEqual(result.returncode, 0)
 
@@ -672,6 +673,33 @@ class FreshLegacyBootstrapTest(FreshBootstrapTest):
         result, _ = self.observation(self.checksum())
         self.assertNotEqual(result.returncode, 0)
 
+    def test_counter_covered_by_committed_carriers_allows_first_allocation(self):
+        (self.target / '.git/new-project-ticket-high-water').write_text('7\n')
+        self.test_first_real_allocator_preserves_foreign_bytes_and_does_not_write_source()
+
+    def test_uncertain_counter_is_refused_with_its_cause(self):
+        counter = self.target / '.git/new-project-ticket-high-water'
+        checksum = self.checksum()
+        outside = self.base / 'outside-counter'
+        outside.write_text('1\n')
+        for name, content, cause in [('above', '8\n', 'above every ticket committed'),
+                                     ('empty', '', 'not a decimal ticket number'),
+                                     ('text', '7 7\n', 'not a decimal ticket number'),
+                                     ('link', None, 'not a regular file')]:
+            with self.subTest(name):
+                counter.unlink(missing_ok=True)
+                if content is None:
+                    counter.symlink_to(outside)
+                else:
+                    counter.write_text(content)
+                result = self.command(
+                    self.target, 'bash', './project/new-ticket.sh', '--title', 'Adopt governance',
+                    '--agent', 'fixture', '--workstream', 'governance', '--path', '.governance/**',
+                    '--worktree-slug', 'adoption', '--bootstrap-adoption-digest', checksum, check=False)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(cause, result.stdout + result.stderr)
+                self.assertFalse((self.target / '.worktrees').exists())
+
 
 class ScaffoldLegacyBootstrapTest(BootstrapTest):
     """A legacy scaffold with committed historical tickets reserves above them."""
@@ -687,6 +715,10 @@ class ScaffoldLegacyBootstrapTest(BootstrapTest):
     test_symlinked_carrier_is_refused = FreshLegacyBootstrapTest.test_symlinked_carrier_is_refused
     test_live_ticket_branch_is_refused = FreshLegacyBootstrapTest.test_live_ticket_branch_is_refused
     test_prior_allocation_reservation_is_refused = FreshLegacyBootstrapTest.test_prior_allocation_reservation_is_refused
+    test_counter_covered_by_committed_carriers_allows_first_allocation = (
+        FreshLegacyBootstrapTest.test_counter_covered_by_committed_carriers_allows_first_allocation)
+    test_uncertain_counter_is_refused_with_its_cause = (
+        FreshLegacyBootstrapTest.test_uncertain_counter_is_refused_with_its_cause)
 
 
 class UntrackedScaffoldTest(BootstrapTest):

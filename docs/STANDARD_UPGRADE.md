@@ -81,10 +81,17 @@ the original legacy carriers, reserves a new identity above their high-water
 IDs and writes only the new ticket metadata in its canonical worktree. Apply
 the reviewed adoption in that worktree under a real fenced writer lease.
 
-A prior allocation reservation, another registered worktree or a local ticket
-branch still refuses this acknowledgement. The baseline scaffold route
+A clone can still hold the ticket counter of an older local allocator. The
+counter is accepted only when it is a plain decimal number that does not exceed
+the highest ticket committed at the receipt-bound HEAD; a native allocation
+always reserves above that number. A higher, malformed or linked counter,
+another registered worktree or a local ticket branch still refuses this
+acknowledgement, and the refusal names the cause. Do not edit or remove the
+counter to continue. The baseline scaffold route
 (`--migrate-wellman-scaffold`) applies the same exact-carrier observation and
-high-water reservation to committed historical tickets. Peer admission, intended scope, WIP, exact
+high-water reservation to committed historical tickets. It accepts an early
+baseline registration that does not list `GEMINI.md` when that file is committed
+and unchanged. Peer admission, intended scope, WIP, exact
 installed bytes, current HEAD, clone binding, product checks and protected
 independent publication remain required. Installer receipts grant no writer or
 merge authority.
