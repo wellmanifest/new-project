@@ -1,0 +1,89 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-576",
+  "summary": "Continue first adoption after old local allocations and accept registration locks without GEMINI.md",
+  "workstream": "governance",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P2",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-576/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "scripts/work_start_check.py",
+    "scripts/create_adoption_lock.py",
+    "scripts/ticket_storage.py",
+    "tests/scaffold_bootstrap_test.py",
+    "tests/adoption_legacy_scaffold_test.py",
+    "docs/STANDARD_UPGRADE.md"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "529e806daf1d15e99216484bd604087f3c783945",
+    "targetBranch": "main",
+    "outcome": "Continue first adoption after old local allocations and accept registration locks without GEMINI.md",
+    "nonGoals": [
+      "No change to WIP, lease, branch or worktree admission.",
+      "No release and no installer preview of the counter."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 30,
+    "budgets": {
+      "maxImplementationFiles": 6,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Compare the old counter with the tickets committed at the receipt-bound HEAD, and allow only the known six-file early registration.",
+      "components": [
+        {
+          "name": "governance",
+          "paths": [
+            "scripts/work_start_check.py",
+            "scripts/create_adoption_lock.py",
+            "scripts/ticket_storage.py",
+            "tests/scaffold_bootstrap_test.py",
+            "tests/adoption_legacy_scaffold_test.py",
+            "docs/STANDARD_UPGRADE.md"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Restore accepted base 529e806daf1d15e99216484bd604087f3c783945; revert pull request if verification fails."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python3 tests/scaffold_bootstrap_test.py"
+        ],
+        "evidence": "The first-allocation tests pass."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "python3 tests/adoption_legacy_scaffold_test.py"
+        ],
+        "evidence": "The legacy registration tests pass."
+      }
+    ]
+  }
+}
