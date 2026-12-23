@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## [0.20.184] - 2026-12-23
+
+- Continue the first native adoption in a clone with an older ticket counter when that counter does not exceed the highest committed ticket (`#837`, `#838`). [ticket-576]
+- Accept a baseline registration without `GEMINI.md` when that file is committed and unchanged (`#836`, `#838`). [ticket-576]
+- Name the cause when a registration or a first allocation is refused (`#838`). [ticket-576]
+- Add versioned installer markers to the managed Git hooks (`#835`, `NP-100`). [ticket-575]
+- Pass the pushed commit range to the reusable governance gate (`#832`, `NP-066`). [ticket-573]
+- Add a fail-closed, read-only merge readiness check and document the branch protection limit of the free plan (`#830`, `#831`, `#833`, `NP-064`). [ticket-571, ticket-572, ticket-574]
+- Add detection and a runbook for required-checks drift (`#807`, `#827`, `NP-086`). [ticket-568]
+- Add the `errors/README.md` error catalog entry point (`#781`, `#828`, `NP-082`). [ticket-569]
+- Derive the decision-record and fleet-conformance fixtures from their source (`#794`, `#829`). [ticket-570]
+
 ## [0.20.183] - 2026-12-22
 
 - Refuse new work-start allocations (`GOV-WORK-START-001`) while `benefit` reports an open known cause of errors and name the exact fix, without blocking adopters that do not have `benefit` installed (`#821`, `#825`, `NP-099`). [ticket-564, ticket-567]
