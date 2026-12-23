@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# new-project-installer: v1
 # Fail-closed: implementation must be bound to an IN_PROGRESS ticket-NNN and
 # include a material deliverable outside ticket-tracking carriers.
 # Host-agnostic — Gemini, Claude, Cursor, and humans all hit this hook.
