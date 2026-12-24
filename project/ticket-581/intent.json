@@ -1,0 +1,82 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-581",
+  "summary": "Include terminal receipts in new-ticket high-water floor (#844)",
+  "workstream": "governance",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P2",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-581/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "project/new-ticket.sh",
+    "tests/ticket-allocation-receipt-floor.test.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "d376abfd126e1d51d62c31077abc24dbb5eafe53",
+    "targetBranch": "main",
+    "outcome": "project/new-ticket.sh raises its high-water floor above every validated ticket-NNN entry in the terminal receipt registry declared by ticket-activity.json, preventing collision with pre-adoption merged tickets (#844).",
+    "nonGoals": [
+      "No changes to scripts/ticket_activity.py, schemas, or existing terminal receipt registries.",
+      "No release bump in this ticket."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 20,
+    "budgets": {
+      "maxImplementationFiles": 2,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Add terminal_receipts_highest() in project/new-ticket.sh reusing ticket_activity.py (load_policy, registry_path, _registry_receipts_by_ticket) read-only, failing closed with GOV-TICKET-LOCK-002 (exit 4) on invalid or foreign registries and returning 0 when policy or registry is absent.",
+      "components": [
+        {
+          "name": "governance",
+          "paths": [
+            "project/new-ticket.sh",
+            "tests/ticket-allocation-receipt-floor.test.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the commit; restores accepted base d376abfd126e1d51d62c31077abc24dbb5eafe53."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "bash -n project/new-ticket.sh",
+          "python3 tests/ticket-allocation-receipt-floor.test.py"
+        ],
+        "evidence": "All tests pass: extracts highest ticket-NNN from terminal-receipts.json, returns 0 when absent, and fails closed on corrupt or foreign-repository registries."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "./project/governance-check.sh"
+        ],
+        "evidence": "Governance gate passes with clean scope and overlap checks."
+      }
+    ]
+  }
+}
