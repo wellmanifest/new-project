@@ -1,0 +1,97 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-578",
+  "summary": "Use wellmanifest.com for schema identifiers owned here",
+  "workstream": "governance",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P2",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-578/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "governance/standard-adoption.schema.json",
+    "governance/terminal-receipt-registry.schema.json",
+    "governance/ticket-activity-override.schema.json",
+    "governance/ticket-activity.schema.json",
+    "subprojects/change-lease/change-lease.schema.json",
+    "packages/wellman/src/wellman/_bundled/change-lease.schema.json",
+    "docs/information/canonical-schema-hosts.md",
+    "tests/canonical-schema-hosts.test.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "36ed84ec43a5a38a227d37d2340ff2ba533d8058",
+    "targetBranch": "main",
+    "outcome": "Every schema maintained in new-project uses the canonical wellmanifest.com host.",
+    "nonGoals": [
+      "Change schema rules or versions.",
+      "Change subprojects/semver, which is vendored from wellmanifest/semver at a pinned revision.",
+      "Release a package version or update adopters."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 30,
+    "budgets": {
+      "maxImplementationFiles": 8,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 1,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Follow the existing canonical-schema-hosts decision. Change only the host in $id, and let the test refuse the old host in maintained schemas.",
+      "components": [
+        {
+          "name": "governance",
+          "paths": [
+            "governance/standard-adoption.schema.json",
+            "governance/terminal-receipt-registry.schema.json",
+            "governance/ticket-activity-override.schema.json",
+            "governance/ticket-activity.schema.json",
+            "subprojects/change-lease/change-lease.schema.json",
+            "packages/wellman/src/wellman/_bundled/change-lease.schema.json",
+            "docs/information/canonical-schema-hosts.md",
+            "tests/canonical-schema-hosts.test.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [
+        "Host name of five existing schema identifiers"
+      ],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the merge commit."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python3 tests/canonical-schema-hosts.test.py",
+          "python3 packages/wellman/sync_bundled.py --check"
+        ],
+        "evidence": "No maintained schema uses the old host and the bundled copy matches."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "./project/governance-check.sh"
+        ],
+        "evidence": "Local gate."
+      }
+    ]
+  }
+}

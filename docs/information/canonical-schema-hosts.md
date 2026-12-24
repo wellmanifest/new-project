@@ -29,7 +29,7 @@ Historical schemas developed prior to this standard used several disparate hostn
 | Namespace | Status | Target / Action |
 | --- | --- | --- |
 | `https://wellmanifest.com/schemas/*` | **CANONICAL (HOME)** | Primary authoritative endpoint for all schema contracts. |
-| `https://wellmanifest.dev/schemas/*` | Supported Alias | Resolves via 301 redirect to `wellmanifest.com/schemas/*`. |
+| `https://wellmanifest.dev/schemas/*` | Legacy Alias | The host does not respond. Accepted only in vendored or pinned copies until their source moves to `.com`; schemas maintained in this repository do not use it. |
 | `https://wellmanifest.org/schemas/*` | Legacy Frozen | Retained for immutable pinned versions (e.g. `worktrees/v5`). Future revisions migrate to `.com`. |
 | `https://github.com/wellmanifest/*` | Legacy Alias | Subproject and repository-relative `$id`s retained for backward-compatible resolution. |
 | `urn:wellmanifest:*` | Legacy Alias | URN-based identifiers mapped to equivalent `.com` schemas. |
