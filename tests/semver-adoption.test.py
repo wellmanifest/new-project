@@ -24,7 +24,7 @@ class SemVerAdoptionTest(unittest.TestCase):
         lock = json.loads(LOCK_PATH.read_text(encoding="utf-8"))
         self.assertEqual(lock["schema"], "new-project.semver-lock/v1")
         self.assertEqual(lock["dependency"]["id"], "wellmanifest/semver")
-        self.assertEqual(lock["dependency"]["version"], "0.1.0")
+        self.assertEqual(lock["dependency"]["version"], "0.2.1")
 
         for artifact in lock["artifacts"]:
             path = ROOT / artifact["packageSourcePath"]
@@ -35,6 +35,14 @@ class SemVerAdoptionTest(unittest.TestCase):
                 expected,
                 f"digest mismatch for {artifact['packageSourcePath']}",
             )
+
+    def test_vendored_copy_is_complete_and_uses_the_canonical_host(self):
+        lock = json.loads(LOCK_PATH.read_text(encoding="utf-8"))
+        locked = {artifact["packageSourcePath"] for artifact in lock["artifacts"]}
+        vendored = [p for p in (ROOT / "subprojects/semver").iterdir() if p.is_file()]
+        self.assertEqual({p.relative_to(ROOT).as_posix() for p in vendored}, locked)
+        for path in vendored:
+            self.assertNotIn("wellmanifest.dev", path.read_text(encoding="utf-8"), path.name)
 
     def test_standard_packs_declares_semver_and_embedded_fleet_profile(self):
         self.assertTrue(STANDARD_PACKS_PATH.is_file(), f"missing {STANDARD_PACKS_PATH}")

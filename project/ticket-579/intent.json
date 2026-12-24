@@ -1,0 +1,83 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-579",
+  "summary": "Vendor wellmanifest/semver 0.2.1",
+  "workstream": "governance",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P2",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-579/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "subprojects/semver/**",
+    "governance/semver.lock.json",
+    "tests/semver-adoption.test.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "36ed84ec43a5a38a227d37d2340ff2ba533d8058",
+    "targetBranch": "main",
+    "outcome": "The vendored semver standard is byte-identical to wellmanifest/semver 0.2.1.",
+    "nonGoals": [
+      "Install semver files in adopters.",
+      "Release a package version."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 20,
+    "budgets": {
+      "maxImplementationFiles": 11,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Copy the locked files from the exact upstream revision and record their digests. Add the new bump-policy schema, which the vendored rules and checker refer to.",
+      "components": [
+        {
+          "name": "governance",
+          "paths": [
+            "subprojects/semver/**",
+            "governance/semver.lock.json",
+            "tests/semver-adoption.test.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the merge commit."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python3 tests/semver-adoption.test.py"
+        ],
+        "evidence": "Every vendored file is locked, matches its digest and uses the canonical host."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "./project/governance-check.sh"
+        ],
+        "evidence": "Local gate."
+      }
+    ]
+  }
+}
