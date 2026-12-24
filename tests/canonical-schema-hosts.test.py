@@ -43,6 +43,18 @@ class CanonicalSchemaHostsTest(unittest.TestCase):
                     f"{path.name} declares unapproved $id: {schema_id}",
                 )
 
+    def test_maintained_schemas_do_not_use_the_unavailable_host(self):
+        # subprojects/semver is vendored under governance/semver.lock.json and changes upstream first.
+        maintained = [
+            *GOVERNANCE_DIR.glob("*.schema.json"),
+            ROOT / "subprojects/change-lease/change-lease.schema.json",
+            ROOT / "packages/wellman/src/wellman/_bundled/change-lease.schema.json",
+        ]
+        for path in maintained:
+            with self.subTest(path.name):
+                schema_id = json.loads(path.read_text(encoding="utf-8")).get("$id", "")
+                self.assertFalse(schema_id.startswith("https://wellmanifest.dev/"), schema_id)
+
     def test_all_governance_schemas_use_json_schema_draft_metaschema(self):
         schema_files = list(GOVERNANCE_DIR.glob("*.schema.json"))
         for path in schema_files:
