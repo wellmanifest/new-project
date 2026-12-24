@@ -1,0 +1,81 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-580",
+  "summary": "Accept baseline registration lock in bootstrap overlap check (#840)",
+  "workstream": "governance",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P2",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-580/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "scripts/worktree_overlap_check.py",
+    "tests/worktree-bootstrap-overlap.test.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "81e65790a84a573b0fb89dd1eae3b8e0b1ca8ad6",
+    "targetBranch": "main",
+    "outcome": "Accept baseline registration lock in bootstrap overlap check (#840)",
+    "nonGoals": [
+      "No changes to create_adoption_lock.py or non-bootstrap overlap checks.",
+      "No release bump in this ticket."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 20,
+    "budgets": {
+      "maxImplementationFiles": 2,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Mirror validate_wellman_scaffold's closed seven-file and six-file (unlisted committed GEMINI.md) baseline registration lock verification in _verify_bootstrap_base_governance using raw git show bytes and regular-blob ls-tree checks.",
+      "components": [
+        {
+          "name": "governance",
+          "paths": [
+            "scripts/worktree_overlap_check.py",
+            "tests/worktree-bootstrap-overlap.test.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Restore accepted base 81e65790a84a573b0fb89dd1eae3b8e0b1ca8ad6; revert pull request if verification fails."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python3 tests/worktree-bootstrap-overlap.test.py"
+        ],
+        "evidence": "Bootstrap overlap tests pass for 7-file and 6-file (CRLF raw-bytes) baseline locks and fail closed on invalid baseline locks."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "./project/governance-check.sh"
+        ],
+        "evidence": "Governance gate passes with clean scope and overlap checks."
+      }
+    ]
+  }
+}
