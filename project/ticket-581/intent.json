@@ -13,7 +13,8 @@
     "TODO.md",
     "project/TICKETS.md",
     "project/new-ticket.sh",
-    "tests/ticket-allocation-receipt-floor.test.py"
+    "tests/ticket-allocation-receipt-floor.test.py",
+    ".github/workflows/ci.yml"
   ],
   "forbiddenPaths": [
     "project/ticket-*/user-*.md"
@@ -33,9 +34,9 @@
     "complexity": "S",
     "estimatedMinutes": 20,
     "budgets": {
-      "maxImplementationFiles": 2,
+      "maxImplementationFiles": 3,
       "maxAffectedComponents": 1,
-      "maxPublicInterfaceChanges": 0,
+      "maxPublicInterfaceChanges": 1,
       "maxRuntimeDependencies": 0
     },
     "architecture": {
@@ -46,12 +47,13 @@
           "name": "governance",
           "paths": [
             "project/new-ticket.sh",
-            "tests/ticket-allocation-receipt-floor.test.py"
+            "tests/ticket-allocation-receipt-floor.test.py",
+            ".github/workflows/ci.yml"
           ]
         }
       ],
       "responsibilityChanges": false,
-      "interfaceChanges": [],
+      "interfaceChanges": [".github/workflows/ci.yml: add python3 tests/ticket-allocation-receipt-floor.test.py step"],
       "dataChanges": [],
       "ui": {
         "impact": "none",

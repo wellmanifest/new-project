@@ -131,6 +131,7 @@ jobs:
           bash tests/adoption-fresh-bootstrap.test.sh
           python3 tests/scaffold_bootstrap_test.py FreshLegacyBootstrapTest
           bash tests/ticket-allocation-worktree.test.sh
+          python3 tests/ticket-allocation-receipt-floor.test.py
           python3 tests/scaffold_bootstrap_test.py ScaffoldLegacyBootstrapTest
           bash tests/agent-hosts.test.sh
           python3 tests/scaffold_bootstrap_test.py UntrackedScaffoldTest
