@@ -465,6 +465,125 @@ class BootstrapOverlapTest(unittest.TestCase):
         code, _ = self._run_checker(focus=legacy)
         self.assertEqual(code, 1)
 
+    def _commit_baseline_registration(
+        self,
+        *,
+        include_gemini_in_lock: bool = True,
+        commit_gemini: bool = True,
+        publication_status: str = "published",
+        agents_bytes: bytes = b"# baseline agents\n",
+        symlink_agents: bool = False,
+        extra_managed: dict[str, str] | None = None,
+        digest_override: dict[str, str] | None = None,
+        extra_governance_file: tuple[str, bytes] | None = None,
+    ) -> None:
+        files: dict[str, bytes] = {
+            "AGENTS.md": agents_bytes,
+            ".governance/manifest.json": (
+                json.dumps(
+                    {
+                        "schema": "wellmanifest.manifest/v1",
+                        "standard": {"id": "profile:baseline", "version": "0.24.0"},
+                    }
+                )
+                + "\n"
+            ).encode("utf-8"),
+            ".governance/standard-requirements.json": b'{"schema":"wellmanifest.requirements/v1"}\n',
+            ".governance/standard-packs.json": b'{"schema":"wellmanifest.packs/v1"}\n',
+            ".governance/docs.json": b'{"schema":"wellmanifest.docs/v1"}\n',
+            ".governance/local-ci-publication.json": b'{"schema":"wellmanifest.local-ci/v1"}\n',
+        }
+        if commit_gemini:
+            files["GEMINI.md"] = b"# baseline gemini\n"
+        if b"\r\n" in agents_bytes:
+            self.git(self.primary, "config", "core.autocrlf", "false")
+        for rel, data in files.items():
+            dest = self.primary / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(data)
+        if symlink_agents and sys.platform != "win32":
+            agents_path = self.primary / "AGENTS.md"
+            target = self.primary / "AGENTS-target.md"
+            target.write_bytes(agents_bytes)
+            agents_path.unlink()
+            agents_path.symlink_to("AGENTS-target.md")
+        managed = {
+            rel: sha256_bytes(data)
+            for rel, data in sorted(files.items())
+            if include_gemini_in_lock or rel != "GEMINI.md"
+        }
+        if extra_managed:
+            managed.update(extra_managed)
+        if digest_override:
+            managed.update(digest_override)
+        lock = {
+            "schema": "new-project.lock/v1",
+            "standard": {
+                "id": "wellmanifest/new-project",
+                "sourceRepository": "wellmanifest/new-project",
+                "sourceRevision": SOURCE_REV_A,
+                "version": "0.20.37",
+                "publicationStatus": publication_status,
+            },
+            "managedFiles": managed,
+        }
+        (self.primary / ".governance/manifest.lock.json").write_text(
+            json.dumps(lock, indent=2) + "\n", encoding="utf-8"
+        )
+        if extra_governance_file is not None:
+            rel, data = extra_governance_file
+            dest = self.primary / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(data)
+        self.git(self.primary, "add", "-A")
+        self.git(self.primary, "commit", "-m", "commit baseline registration")
+        self.base_sha = self.git(self.primary, "rev-parse", "HEAD").stdout.strip()
+        self.git(self.primary, "update-ref", "refs/remotes/origin/main", self.base_sha)
+
+    def test_committed_baseline_registration_lock_seven_and_six_files_pass(self) -> None:
+        for label, include_gemini_in_lock, agents_bytes in (
+            ("seven_files", True, b"# baseline agents\n"),
+            ("six_files_without_gemini", False, b"# baseline agents\n"),
+            ("six_files_crlf_raw_bytes", False, b"# baseline agents\r\n"),
+        ):
+            with self.subTest(case=label):
+                self.setUp()
+                self._commit_baseline_registration(
+                    include_gemini_in_lock=include_gemini_in_lock,
+                    agents_bytes=agents_bytes,
+                )
+                self.assertEqual(
+                    overlap._run_git_bytes(self.primary, "show", f"{self.base_sha}:AGENTS.md"),
+                    agents_bytes,
+                )
+                self._install_bootstrap_payload(self.primary, write_receipt=True)
+                wt = self._allocate_canonical_peer()
+                code, report = self._run_checker(focus=wt)
+                self.assertEqual(code, 0, report)
+                self.assertEqual(report["status"], "passed")
+                self.assertEqual(report["findings"], [])
+
+    def test_invalid_baseline_registration_lock_at_base_fails_closed(self) -> None:
+        bad_cases: list[tuple[str, dict[str, object]]] = [
+            ("digest_mismatch", {"digest_override": {"AGENTS.md": "0" * 64}}),
+            ("extra_managed_path", {"extra_managed": {"extra.md": sha256_bytes(b"x")}}),
+            ("unpublished_lock", {"publication_status": "unpublished-test"}),
+            ("missing_unlisted_gemini", {"include_gemini_in_lock": False, "commit_gemini": False}),
+            ("native_package_manifest_present", {"extra_governance_file": (".governance/package-manifest.json", b"{}\n")}),
+            ("native_manifest_base_present", {"extra_governance_file": (".governance/manifest.base.json", b"{}\n")}),
+        ]
+        if sys.platform != "win32":
+            bad_cases.append(("symlinked_registered_file", {"symlink_agents": True}))
+        for label, kwargs in bad_cases:
+            with self.subTest(case=label):
+                self.setUp()
+                self._commit_baseline_registration(**kwargs)  # type: ignore[arg-type]
+                self._install_bootstrap_payload(self.primary, write_receipt=True)
+                wt = self._allocate_canonical_peer()
+                code, report = self._run_checker(focus=wt)
+                self.assertEqual(code, 1, report)
+                self.assertEqual(report["findings"][0]["code"], "GOV-WORKTREE-OVERLAP-001")
+
     def test_committed_native_lock_at_base_fails_closed(self) -> None:
         self._install_bootstrap_payload(self.primary, write_receipt=True)
         (self.primary / ".governance/manifest.lock.json").write_text("{}\n", encoding="utf-8")
