@@ -13,7 +13,8 @@
     "TODO.md",
     "project/TICKETS.md",
     "scripts/standard_propagation_consumer.py",
-    "tests/standard_propagation_consumer_test.py"
+    "tests/standard_propagation_consumer_test.py",
+    ".github/workflows/ci.yml"
   ],
   "forbiddenPaths": [
     "project/ticket-*/user-*.md"
@@ -45,7 +46,8 @@
           "name": "governance",
           "paths": [
             "scripts/standard_propagation_consumer.py",
-            "tests/standard_propagation_consumer_test.py"
+            "tests/standard_propagation_consumer_test.py",
+            ".github/workflows/ci.yml"
           ]
         }
       ],

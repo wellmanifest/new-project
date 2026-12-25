@@ -186,6 +186,7 @@ jobs:
           bash tests/repository-policy.test.sh
           bash tests/fleet-report.test.sh
           python3 -B tests/standard_propagation_request_test.py
+          python3 -B tests/standard_propagation_consumer_test.py
           python3 tests/protected-local-publication-schema.test.py
           python3 tests/wellman-offline-build.test.py
           python3 tests/intent_delivery_messages_test.py
