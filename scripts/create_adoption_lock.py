@@ -2288,6 +2288,30 @@ def _load_work_start_check():
     return module
 
 
+def _observe_bootstrap_ticket_counter(target_root: Path) -> tuple[int | None, str | None]:
+    """Read-only check of .git/new-project-ticket-high-water against committed tickets."""
+    observed_head = subprocess.run(
+        ["git", "-C", str(target_root), "rev-parse", "HEAD"],
+        capture_output=True, text=True, check=False,
+    )
+    if observed_head.returncode != 0:
+        return None, None
+    observed_common = subprocess.run(
+        ["git", "-C", str(target_root), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+        capture_output=True, text=True, check=False,
+    )
+    if observed_common.returncode != 0:
+        return None, None
+    checker = _load_work_start_check()
+    try:
+        raw = checker.bootstrap_prior_reservation(
+            target_root, observed_head.stdout.strip(), observed_common.stdout.strip(),
+        )
+    except checker.ObservationError as error:
+        return None, str(error)
+    return (int(raw), None) if raw is not None else (None, None)
+
+
 def bootstrap_preserved_worktrees_plan(target_root: Path, external: Path) -> tuple[dict[str, object], bytes]:
     """Verify an external terminal noncanonical checkout plan without mutating target checkouts."""
     resolved_target = target_root.resolve()
@@ -2791,6 +2815,9 @@ def _main(argv: list[str] | None = None, *, _upgrade_ownership: dict | None = No
         return 0
 
     if args.check:
+        counter_error = None
+        if args.migrate_wellman_scaffold or args.bootstrap_native_adoption:
+            counter_value, counter_error = _observe_bootstrap_ticket_counter(target_root)
         if not changes and not packaging_errors:
             print(f"up-to-date wellmanifest/new-project {version} at {args.source_revision}")
         else:
@@ -2799,8 +2826,15 @@ def _main(argv: list[str] | None = None, *, _upgrade_ownership: dict | None = No
             for error in packaging_errors:
                 print(f"INVALID packaging declaration {error}")
             print(f"drift detected: {len(changes) + len(packaging_errors)} change(s) required")
+        if counter_error is not None:
+            print(f"BLOCKED ticket counter: {counter_error}")
+        elif (args.migrate_wellman_scaffold or args.bootstrap_native_adoption) and counter_value is not None:
+            print(
+                f"NOTE ticket counter: .git/new-project-ticket-high-water={counter_value} "
+                "is covered by committed tickets at HEAD"
+            )
         report_missing_target_prerequisites(missing_prerequisites)
-        return 1 if changes or packaging_errors or missing_prerequisites else 0
+        return 1 if changes or packaging_errors or missing_prerequisites or counter_error else 0
 
     # A complete payload is not a usable adoption when target-owned required
     # files are absent. Check the projected manifest before the first write,
@@ -2830,6 +2864,10 @@ def _main(argv: list[str] | None = None, *, _upgrade_ownership: dict | None = No
             bootstrap_head = observed.stdout.strip()
         if fresh_base_sha is not None and bootstrap_head != fresh_base_sha:
             raise SystemExit("repository HEAD changed before bootstrap; reconcile ownership")
+        if bootstrap_head is not None:
+            _, counter_error = _observe_bootstrap_ticket_counter(target_root)
+            if counter_error is not None:
+                raise SystemExit(counter_error)
         if args.migrate_wellman_scaffold:
             validate_wellman_scaffold(target_root, files)
     if ownership is not None:
