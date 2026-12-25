@@ -2289,23 +2289,32 @@ def _load_work_start_check():
 
 
 def _observe_bootstrap_ticket_counter(target_root: Path) -> tuple[int | None, str | None]:
-    """Read-only check of .git/new-project-ticket-high-water against committed tickets."""
+    """Read-only check of primary .git/new-project-ticket-high-water against committed tickets."""
     observed_head = subprocess.run(
         ["git", "-C", str(target_root), "rev-parse", "HEAD"],
         capture_output=True, text=True, check=False,
     )
     if observed_head.returncode != 0:
         return None, None
+    observed_git_dir = subprocess.run(
+        ["git", "-C", str(target_root), "rev-parse", "--path-format=absolute", "--git-dir"],
+        capture_output=True, text=True, check=False,
+    )
     observed_common = subprocess.run(
         ["git", "-C", str(target_root), "rev-parse", "--path-format=absolute", "--git-common-dir"],
         capture_output=True, text=True, check=False,
     )
-    if observed_common.returncode != 0:
+    if observed_git_dir.returncode != 0 or observed_common.returncode != 0:
+        return None, None
+    common_dir = observed_common.stdout.strip()
+    # Linked worktrees legitimately share a counter bumped by new-ticket.sh
+    # before installing the bootstrap projection into the allocated ticket checkout.
+    if Path(observed_git_dir.stdout.strip()).resolve() != Path(common_dir).resolve():
         return None, None
     checker = _load_work_start_check()
     try:
         raw = checker.bootstrap_prior_reservation(
-            target_root, observed_head.stdout.strip(), observed_common.stdout.strip(),
+            target_root, observed_head.stdout.strip(), common_dir,
         )
     except checker.ObservationError as error:
         return None, str(error)
