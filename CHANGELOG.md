@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [0.20.185] - 2026-12-25
+
+- Include every validated `ticket-NNN` entry from the terminal receipt registry declared by `ticket-activity.json` in `project/new-ticket.sh`'s high-water floor, preventing allocation collisions with pre-adoption merged tickets (`#844`, `#845`). [ticket-581]
+- Accept the baseline registration lock in the bootstrap worktree overlap check (`#840`, `#843`). [ticket-580]
+- Vendor `wellmanifest/semver` `0.2.1` (`#842`). [ticket-579]
+- Use `wellmanifest.com` for schema identifiers maintained in this repository (`#841`). [ticket-578]
+
 ## [0.20.184] - 2026-12-23
 
 - Continue the first native adoption in a clone with an older ticket counter when that counter does not exceed the highest committed ticket (`#837`, `#838`). [ticket-576]
