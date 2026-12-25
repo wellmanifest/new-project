@@ -4,7 +4,7 @@
     "id": "wellmanifest/semver",
     "version": "0.2.1",
     "sourceRepository": "wellmanifest/semver",
-    "sourceRevision": "eda7e3705cc1071d16dfe9d4ceac336bd3906bce"
+    "sourceRevision": "fcad2a97932d9503b7260ef1723ed66947068035"
   },
   "artifacts": [
     {
@@ -53,7 +53,7 @@
       "sourcePath": "dsl-manifest.json",
       "packageSourcePath": "subprojects/semver/dsl-manifest.json",
       "managedTargetPath": null,
-      "sourceSha256": "cbbce9efa1c10448dfacab29fcc6bf6229170488c120fbdb68e74c6cfe552f73"
+      "sourceSha256": "d67dbbdac6d9fc511559581be65c21858d7431da42ed1ff9c155c0da41007f56"
     },
     {
       "sourcePath": "README.md",

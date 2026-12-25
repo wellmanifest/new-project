@@ -65,6 +65,18 @@ class SemVerAdoptionTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0)
         self.assertIn("Wellmanifest SemVer offline conformance checker", result.stdout)
 
+    def test_vendored_dsl_manifest_has_pinned_schema_and_real_digests(self):
+        manifest = json.loads((ROOT / "subprojects/semver/dsl-manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["schema"], "wellmanifest.dsl/manifest/v1")
+        self.assertEqual(
+            manifest["$schema"],
+            "https://raw.githubusercontent.com/wellmanifest/dsl/c9b44856168e80a0738342d0551c0f2ff64012c2/schemas/dsl-manifest.schema.json",
+        )
+        self.assertEqual(manifest["status"], "stable")
+        for artifact in manifest["artifacts"]:
+            digest = artifact["digest"]
+            self.assertTrue(digest.startswith("sha256:") and len(digest) == 71, artifact["path"])
+
 
 if __name__ == "__main__":
     unittest.main()
