@@ -1,0 +1,71 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-583",
+  "summary": "Migrate dsl-manifest to DSL c9b44856 and wellmanifest.com schema ref",
+  "workstream": "governance",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-583/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "dsl-manifest.json"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "33d67ac97fd9bd9c8bf6a9a0acaebf119d30e818",
+    "targetBranch": "main",
+    "outcome": "Migrate dsl-manifest to DSL c9b44856 and wellmanifest.com schema ref",
+    "nonGoals": [
+      "Out-of-scope changes outside the declared ticket paths."
+    ],
+    "complexity": "XS",
+    "estimatedMinutes": 10,
+    "budgets": {
+      "maxImplementationFiles": 30,
+      "maxAffectedComponents": 3,
+      "maxPublicInterfaceChanges": 3,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Bounded delivery scaffold for ticket-583 (governance); refine before implementation if scope expands.",
+      "components": [
+        {
+          "name": "governance",
+          "paths": [
+            "dsl-manifest.json"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Restore accepted base 33d67ac97fd9bd9c8bf6a9a0acaebf119d30e818; revert pull request if verification fails."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "./project/governance-check.sh"
+        ],
+        "evidence": "Governance gate and targeted ticket verification pass."
+      }
+    ]
+  }
+}
