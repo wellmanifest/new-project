@@ -1,0 +1,81 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-585",
+  "summary": "Report bootstrap ticket high-water counter in installer preview (Fixes #837)",
+  "workstream": "governance",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P2",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-585/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "scripts/create_adoption_lock.py",
+    "tests/adoption_legacy_scaffold_test.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "1e42cea0bc397f7601cb6ce0aa05f3d163fd8aa6",
+    "targetBranch": "main",
+    "outcome": "Report bootstrap ticket high-water counter in installer preview (Fixes #837)",
+    "nonGoals": [
+      "No change to bootstrap_prior_reservation semantics or ticket allocation rules.",
+      "No automatic deletion or modification of .git/new-project-ticket-high-water."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 20,
+    "budgets": {
+      "maxImplementationFiles": 2,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Reuse work_start_check.bootstrap_prior_reservation via a small read-only helper in scripts/create_adoption_lock.py so --check reports blocking or covered high-water counters and --upgrade refuses before writing files.",
+      "components": [
+        {
+          "name": "governance",
+          "paths": [
+            "scripts/create_adoption_lock.py",
+            "tests/adoption_legacy_scaffold_test.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Restore accepted base 1e42cea0bc397f7601cb6ce0aa05f3d163fd8aa6; revert pull request if verification fails."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python3 tests/adoption_legacy_scaffold_test.py"
+        ],
+        "evidence": "Installer preview reports blocking/malformed/covered ticket counters and --upgrade refuses before writing files."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "./project/governance-check.sh"
+        ],
+        "evidence": "Governance gate passes with clean scope and overlap checks."
+      }
+    ]
+  }
+}

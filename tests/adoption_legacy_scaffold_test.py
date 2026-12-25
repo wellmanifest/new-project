@@ -125,6 +125,72 @@ class LegacyScaffoldMigrationTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertTrue((self.target / "project/new-ticket.sh").is_file())
 
+    def test_bootstrap_ticket_counter_reported_in_preview_and_blocked_before_writes(self):
+        self.committed_legacy_lock()
+        counter = self.target / ".git/new-project-ticket-high-water"
+        counter.write_text("8\n", encoding="utf-8")
+        before = self.contents()
+        review = self.run_adopter("--check", "--migrate-wellman-scaffold")
+        self.assertEqual(review.returncode, 1, review.stdout + review.stderr)
+        self.assertIn("BLOCKED ticket counter:", review.stdout)
+        self.assertIn("above every ticket committed at HEAD", review.stdout)
+        self.assertEqual(before, self.contents())
+        refused = self.run_adopter("--upgrade", "--migrate-wellman-scaffold")
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("above every ticket committed at HEAD", refused.stderr)
+        self.assertEqual(before, self.contents())
+
+        counter.write_text("not-a-number\n", encoding="utf-8")
+        bad_review = self.run_adopter("--check", "--migrate-wellman-scaffold")
+        self.assertEqual(bad_review.returncode, 1, bad_review.stdout + bad_review.stderr)
+        self.assertIn("not a decimal ticket number", bad_review.stdout)
+        self.assertEqual(before, self.contents())
+
+        ticket_readme = self.target / "project/ticket-007/README.md"
+        ticket_readme.parent.mkdir(parents=True, exist_ok=True)
+        ticket_readme.write_text("# Ticket 007\n", encoding="utf-8")
+        self.commit_target()
+        counter.write_text("7\n", encoding="utf-8")
+        ok_review = self.run_adopter("--check", "--migrate-wellman-scaffold")
+        self.assertIn(
+            "NOTE ticket counter: .git/new-project-ticket-high-water=7 is covered by committed tickets at HEAD",
+            ok_review.stdout,
+        )
+        self.assertNotIn("BLOCKED ticket counter:", ok_review.stdout)
+        upgraded = self.run_adopter("--upgrade", "--migrate-wellman-scaffold")
+        self.assertEqual(upgraded.returncode, 0, upgraded.stdout + upgraded.stderr)
+
+    def test_bootstrap_ticket_counter_skipped_inside_linked_worktree(self):
+        self.committed_legacy_lock()
+        linked = self.target / ".worktrees/ticket-001--linked-fixture"
+        linked.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run(
+            ["git", "worktree", "add", "-b", "ticket/001-linked-fixture", str(linked), "HEAD"],
+            cwd=self.target, check=True, capture_output=True, text=True,
+        )
+        self.addCleanup(
+            lambda: subprocess.run(
+                ["git", "worktree", "remove", "--force", str(linked)],
+                cwd=self.target, check=False, capture_output=True, text=True,
+            )
+        )
+        (self.target / ".git/new-project-ticket-high-water").write_text("1\n", encoding="utf-8")
+        review = subprocess.run(
+            [sys.executable, str(SCRIPT), "--target-root", str(linked),
+             "--source-revision", self.revision, "--allow-unpublished-for-testing",
+             "--check", "--migrate-wellman-scaffold"],
+            capture_output=True, text=True, timeout=60,
+        )
+        self.assertNotIn("BLOCKED ticket counter:", review.stdout)
+        self.assertNotIn("above every ticket committed at HEAD", review.stdout)
+        upgraded = subprocess.run(
+            [sys.executable, str(SCRIPT), "--target-root", str(linked),
+             "--source-revision", self.revision, "--allow-unpublished-for-testing",
+             "--upgrade", "--migrate-wellman-scaffold"],
+            capture_output=True, text=True, timeout=60,
+        )
+        self.assertEqual(upgraded.returncode, 0, upgraded.stdout + upgraded.stderr)
+
     def test_committed_legacy_ticket_carrier_migrates(self):
         carrier = {
             "activeStatuses": ["IN_PROGRESS", "open"],
