@@ -1,0 +1,89 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-587",
+  "summary": "Vendor semver in its source layout",
+  "workstream": "governance",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P2",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-587/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "subprojects/semver/**",
+    "governance/semver.lock.json",
+    "tests/semver-adoption.test.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "e5c6440f07c497fb57f375c40be4c3e3131584c1",
+    "targetBranch": "main",
+    "outcome": "The vendored semver copy keeps the paths of its source, so its own DSL manifest validates.",
+    "nonGoals": [
+      "No change of a vendored byte, of the pinned semver revision or of the files that adopters receive."
+    ],
+    "complexity": "XS",
+    "estimatedMinutes": 10,
+    "budgets": {
+      "maxImplementationFiles": 30,
+      "maxAffectedComponents": 3,
+      "maxPublicInterfaceChanges": 3,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Mirror the source paths of wellmanifest/semver@fcad2a9793 and vendor the five referenced files that were missing.",
+      "components": [
+        {
+          "name": "governance",
+          "paths": [
+            "subprojects/semver/**",
+            "governance/semver.lock.json",
+            "tests/semver-adoption.test.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Restore accepted base e5c6440f07c497fb57f375c40be4c3e3131584c1; revert pull request if verification fails."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python3 dsl_check.py validate --root subprojects/semver"
+        ],
+        "evidence": "DSL-PASS with 0 errors."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "python3 tests/semver-adoption.test.py"
+        ],
+        "evidence": "7 tests pass."
+      },
+      {
+        "criterion": "AC-03",
+        "commands": [
+          "./project/governance-check.sh"
+        ],
+        "evidence": "The governance gate passes."
+      }
+    ]
+  }
+}

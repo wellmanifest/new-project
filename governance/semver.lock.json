@@ -9,25 +9,25 @@
   "artifacts": [
     {
       "sourcePath": "schemas/embedded-release.schema.json",
-      "packageSourcePath": "subprojects/semver/embedded-release.schema.json",
+      "packageSourcePath": "subprojects/semver/schemas/embedded-release.schema.json",
       "managedTargetPath": null,
       "sourceSha256": "490a69c507d14f1d92522bea81cef4833a65b59c7591678ca13a6ffad1349e63"
     },
     {
       "sourcePath": "schemas/hardware-matrix.schema.json",
-      "packageSourcePath": "subprojects/semver/hardware-matrix.schema.json",
+      "packageSourcePath": "subprojects/semver/schemas/hardware-matrix.schema.json",
       "managedTargetPath": null,
       "sourceSha256": "4e958c601f753774aacb9ed00804933ea91a19f011d482d5a6297b69efc04929"
     },
     {
       "sourcePath": "schemas/pipeline-run.schema.json",
-      "packageSourcePath": "subprojects/semver/pipeline-run.schema.json",
+      "packageSourcePath": "subprojects/semver/schemas/pipeline-run.schema.json",
       "managedTargetPath": null,
       "sourceSha256": "4eeb3c03311c4e169866d26907c907e76b30cb148dc0dc50a78279ae0c49ca20"
     },
     {
       "sourcePath": "schemas/bump-policy.schema.json",
-      "packageSourcePath": "subprojects/semver/bump-policy.schema.json",
+      "packageSourcePath": "subprojects/semver/schemas/bump-policy.schema.json",
       "managedTargetPath": null,
       "sourceSha256": "ee8a0b398beb86b7c5eb898d7e99c7296502e8f9c6977cd373e670844b73e602"
     },
@@ -39,7 +39,7 @@
     },
     {
       "sourcePath": "operations/conformance.py",
-      "packageSourcePath": "subprojects/semver/conformance.py",
+      "packageSourcePath": "subprojects/semver/operations/conformance.py",
       "managedTargetPath": null,
       "sourceSha256": "ef58b4d1e181a9275a17caf7edf27b30b9afbf47e1c347b5af431e74956a0aac"
     },
@@ -60,6 +60,36 @@
       "packageSourcePath": "subprojects/semver/README.md",
       "managedTargetPath": null,
       "sourceSha256": "ef5364d33c9ad549d9f7b7e6eee11e26988a62fb4b1141a8e622f371b484f8f7"
+    },
+    {
+      "sourcePath": "docs/information/embedded-semver-standard.md",
+      "packageSourcePath": "subprojects/semver/docs/information/embedded-semver-standard.md",
+      "managedTargetPath": null,
+      "sourceSha256": "aebda67719f9ea3d2a77b8b7bf8c04851717a03c05d7f6f42b069574c66aa1ac"
+    },
+    {
+      "sourcePath": "examples/bump-policy.json",
+      "packageSourcePath": "subprojects/semver/examples/bump-policy.json",
+      "managedTargetPath": null,
+      "sourceSha256": "a2d28fb1f51772d46486c94f667a3b124ba5a6a912c56b0cb7a808feb55b8368"
+    },
+    {
+      "sourcePath": "examples/ci-pipeline-contract.json",
+      "packageSourcePath": "subprojects/semver/examples/ci-pipeline-contract.json",
+      "managedTargetPath": null,
+      "sourceSha256": "2df7023041b9b57403895c31d700aedff29ec98c36b6c3d97a46e5725d4ff799"
+    },
+    {
+      "sourcePath": "examples/hardware-matrix.json",
+      "packageSourcePath": "subprojects/semver/examples/hardware-matrix.json",
+      "managedTargetPath": null,
+      "sourceSha256": "d4d43e5c43591135b257e84d93a8b3539a34f52c514f0528f918c5d320a2f731"
+    },
+    {
+      "sourcePath": "examples/heterogeneous-release-manifest.json",
+      "packageSourcePath": "subprojects/semver/examples/heterogeneous-release-manifest.json",
+      "managedTargetPath": null,
+      "sourceSha256": "a4f4df3c28232f4bc8b3eb6a4cf5d97ee7e4d0ed4faf1a0e9fd7889f2cbec061"
     }
   ],
   "installation": {
