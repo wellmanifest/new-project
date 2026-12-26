@@ -39,7 +39,8 @@ class SemVerAdoptionTest(unittest.TestCase):
     def test_vendored_copy_is_complete_and_uses_the_canonical_host(self):
         lock = json.loads(LOCK_PATH.read_text(encoding="utf-8"))
         locked = {artifact["packageSourcePath"] for artifact in lock["artifacts"]}
-        vendored = [p for p in (ROOT / "subprojects/semver").iterdir() if p.is_file()]
+        vendored = [p for p in (ROOT / "subprojects/semver").rglob("*")
+                    if p.is_file() and "__pycache__" not in p.parts]
         self.assertEqual({p.relative_to(ROOT).as_posix() for p in vendored}, locked)
         for path in vendored:
             self.assertNotIn("wellmanifest.dev", path.read_text(encoding="utf-8"), path.name)
@@ -55,7 +56,7 @@ class SemVerAdoptionTest(unittest.TestCase):
         self.assertIn("wellmanifest/semver", fleet_reqs)
 
     def test_conformance_script_runs(self):
-        conformance_script = ROOT / "subprojects" / "semver" / "conformance.py"
+        conformance_script = ROOT / "subprojects" / "semver" / "operations" / "conformance.py"
         self.assertTrue(conformance_script.is_file())
         result = subprocess.run(
             [sys.executable, str(conformance_script), "--help"],
@@ -76,6 +77,20 @@ class SemVerAdoptionTest(unittest.TestCase):
         for artifact in manifest["artifacts"]:
             digest = artifact["digest"]
             self.assertTrue(digest.startswith("sha256:") and len(digest) == 71, artifact["path"])
+
+    def test_vendored_files_keep_their_source_paths(self):
+        lock = json.loads(LOCK_PATH.read_text(encoding="utf-8"))
+        for artifact in lock["artifacts"]:
+            self.assertEqual(artifact["packageSourcePath"], "subprojects/semver/" + artifact["sourcePath"])
+
+    def test_vendored_dsl_manifest_names_only_vendored_files(self):
+        vendored = ROOT / "subprojects/semver"
+        manifest = json.loads((vendored / "dsl-manifest.json").read_text(encoding="utf-8"))
+        self.assertTrue((vendored / manifest["source"]["path"]).is_file())
+        for artifact in manifest["artifacts"]:
+            self.assertEqual("sha256:" + sha256(vendored / artifact["path"]), artifact["digest"], artifact["path"])
+        for example in manifest["conformance"]["validExamples"] + manifest["conformance"]["invalidExamples"]:
+            self.assertTrue((vendored / example).is_file(), example)
 
 
 if __name__ == "__main__":
