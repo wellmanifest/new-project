@@ -7,7 +7,7 @@
 - **Utworzono**: 2026-12-27
 
 ## Cel i Zakres
-GOV-SECRET-001 refused files because of names such as `password = pleskPassword(host)`, so subactor/connectors#57 could not pass (issue #856). In JavaScript and TypeScript an unquoted reference to a name declared in the same file is no longer reported. Other files are checked as before.
+GOV-SECRET-001 refused files because of names of variables and functions assigned to password fields, so subactor/connectors#57 could not pass (issue #856). In JavaScript and TypeScript an unquoted reference to a name declared in the same file is no longer reported. Other files are checked as before.
 
 ## Kryteria Odbioru (Acceptance Criteria)
 - [ ] AC-01: References to declared names, properties and calls are accepted in both copies of the checker.
