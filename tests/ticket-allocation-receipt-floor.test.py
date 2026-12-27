@@ -239,6 +239,48 @@ class TerminalReceiptFloorTests(unittest.TestCase):
             self.assertEqual(result.returncode, 4)
             self.assertIn("GOV-TICKET-LOCK-002", result.stderr)
 
+    def test_shell_function_prefers_allocator_copy_during_standard_adoption_plan(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _init_fixture(Path(tmp))
+            head = _run(["git", "rev-parse", "HEAD"], repo).stdout.strip()
+            _write_receipt_registry(
+                repo,
+                {
+                    "schema": "new-project.terminal-receipt-registry/v1",
+                    "repositoryRef": "git@github.com:example/oql-store",
+                    "receipts": [
+                        {
+                            "ticket": "ticket-29462",
+                            "outcome": "merged",
+                            "targetBranch": "main",
+                            "headSha": head,
+                            "terminalSha": head,
+                            "occurredAt": "2026-12-24T09:18:59Z",
+                            "receiptRef": "receipt:github-pr:example/oql-store:5",
+                        }
+                    ],
+                },
+            )
+            # Simulate an older installed adopter (e.g. 0.20.35) whose
+            # .governance/ticket_activity.py lacks _registry_receipts_by_ticket.
+            legacy = repo / ".governance" / "ticket_activity.py"
+            legacy.write_text(
+                "class ActivityError(Exception): pass\n"
+                "class ActivityPolicyMissing(ActivityError): pass\n"
+                "def load_policy(root): raise AssertionError('legacy resolver must not be selected')\n",
+                encoding="utf-8",
+            )
+            allocator_root = Path(tmp) / "allocator"
+            (allocator_root / "scripts").mkdir(parents=True)
+            shutil.copyfile(TICKET_ACTIVITY, allocator_root / "scripts" / "ticket_activity.py")
+            script = (
+                f"set -euo pipefail; STANDARD_ADOPTION_PLAN=/tmp/plan.json; ALLOCATOR_PACKAGE_ROOT={allocator_root!s}; "
+                "eval \"$(sed -n '/^terminal_receipts_highest() {/,/^}/p' project/new-ticket.sh)\"; "
+                "terminal_receipts_highest"
+            )
+            result = _run(["bash", "-c", script], repo)
+            self.assertEqual(result.stdout.strip(), "29462")
+
 
 if __name__ == "__main__":
     unittest.main()
