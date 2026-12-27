@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## [0.20.186] - 2026-12-27
+
+- Prefer `$ALLOCATOR_PACKAGE_ROOT/scripts/ticket_activity.py` in `terminal_receipts_highest()` during `--standard-adoption-plan` so upgrading `0.20.35` adopters with `.git/new-project/terminal-receipts.json` no longer fails with `AttributeError: _registry_receipts_by_ticket` (`#854`). [ticket-588]
+- Vendor `wellmanifest/semver` in its source layout (`#853`). [ticket-587]
+- Vendor `dsl-manifest.json` from `wellmanifest/semver@fcad2a9793` (`#850`). [ticket-586]
+- Report the bootstrap ticket counter in installer preview (`#837`, `#849`). [ticket-585]
+- Add a read-only propagation request consumer with unknown/race/revoke checks (`#848`). [ticket-584]
+- Migrate root `dsl-manifest` to `c9b44856` and `wellmanifest.com` schema identifiers (`#847`). [ticket-583]
+
 ## [0.20.185] - 2026-12-25
 
 - Include every validated `ticket-NNN` entry from the terminal receipt registry declared by `ticket-activity.json` in `project/new-ticket.sh`'s high-water floor, preventing allocation collisions with pre-adoption merged tickets (`#844`, `#845`). [ticket-581]
