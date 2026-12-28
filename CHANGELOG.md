@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.20.188] - 2026-12-28
+
+- Allow a named local Compose build with pulls disabled while preserving external image digest validation (#859). [ticket-592]
+
 ## [0.20.187] - 2026-12-28
 
 - Accept unquoted references to names declared in the same JavaScript or TypeScript file in `GOV-SECRET-001`; quoted values, text in strings and comments, and undeclared names are still refused (`#856`, `#857`). [ticket-590]
