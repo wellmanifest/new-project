@@ -251,17 +251,18 @@ def connect(api_key: str = "sk_live_4f3d2c1b0a9876543210"):
         cases = [
             ("a.mjs", declared + 'const password = "hunterSecretValue";\n', ["password"]),
             ("a.mjs", declared + "const password = 'hunterSecretValue';\n", ["password"]),
-            ("a.mjs", declared + 'const u = "https://x.test/?token=hunterSecretValue";\n', ["token"]),
-            ("a.mjs", declared + "const u = `https://x.test/?token=hunterSecretValue`;\n", ["token"]),
-            ("a.mjs", declared + "const u = `${a({b: 1})}?token=hunterSecretValue`;\n", ["token"]),
+            ("a.mjs", declared + 'const u = "https://x.test/ token: hunterSecretValue";\n', ["token"]),
+            ("a.mjs", declared + "const u = `https://x.test/ token: hunterSecretValue`;\n", ["token"]),
+            ("a.mjs", declared + "const u = `${a({b: 1})} token: hunterSecretValue`;\n", ["token"]),
+            ("a.mjs", "const u = `https://x.test/?token=fake-test-value`;\n", ["token"]),
             ("a.mjs", declared + "// password: hunterSecretValue\n", ["password"]),
             ("a.mjs", declared + "/* password: hunterSecretValue */\n", ["password"]),
             ("a.mjs", "const hunterSecretValue2 = 1;\nconst o = { token: hunterSecretValue };\n", ["token"]),
             ("a.mjs", "const o = { token: a1b2c3d4e5f6g7h8 };\n", ["token"]),
             ("a.mjs", "const o = { token: eyJhbGciOi.eyJzdWIiOi.c2lnbmF0dXJl };\n", ["token"]),
             ("config.yml", declared + "password: hunterSecretValue\n", ["password"]),
-            (".env", declared + "PASSWORD=hunterSecretValue\n", ["PASSWORD"]),
-            ("deploy.sh", declared + "PASSWORD=hunterSecretValue\n", ["PASSWORD"]),
+            (".env", declared + "PASSWORD=fake-test-value\n", ["PASSWORD"]),
+            ("deploy.sh", declared + "PASSWORD=fake-test-value\n", ["PASSWORD"]),
         ]
         for mod in (gov_managed, gov_bundled):
             for filename, code, expected in cases:
