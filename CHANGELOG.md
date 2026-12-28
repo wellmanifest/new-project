@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.20.187] - 2026-12-28
+
+- Accept unquoted references to names declared in the same JavaScript or TypeScript file in `GOV-SECRET-001`; quoted values, text in strings and comments, and undeclared names are still refused (`#856`, `#857`). [ticket-590]
+
 ## [0.20.186] - 2026-12-27
 
 - Prefer `$ALLOCATOR_PACKAGE_ROOT/scripts/ticket_activity.py` in `terminal_receipts_highest()` during `--standard-adoption-plan` so upgrading `0.20.35` adopters with `.git/new-project/terminal-receipts.json` no longer fails with `AttributeError: _registry_receipts_by_ticket` (`#854`). [ticket-588]
