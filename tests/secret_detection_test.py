@@ -261,8 +261,8 @@ def connect(api_key: str = "sk_live_4f3d2c1b0a9876543210"):
             ("a.mjs", "const o = { token: a1b2c3d4e5f6g7h8 };\n", ["token"]),
             ("a.mjs", "const o = { token: eyJhbGciOi.eyJzdWIiOi.c2lnbmF0dXJl };\n", ["token"]),
             ("config.yml", declared + "password: hunterSecretValue\n", ["password"]),
-            (".env", declared + "PASSWORD=fake-test-value\n", ["PASSWORD"]),
-            ("deploy.sh", declared + "PASSWORD=fake-test-value\n", ["PASSWORD"]),
+            (".env", declared + "PASSWORD=fake-test-value", ["PASSWORD"]),
+            ("deploy.sh", declared + "PASSWORD=fake-test-value", ["PASSWORD"]),
         ]
         for mod in (gov_managed, gov_bundled):
             for filename, code, expected in cases:
