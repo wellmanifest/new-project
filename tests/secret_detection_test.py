@@ -232,6 +232,43 @@ def connect(api_key: str = "sk_live_4f3d2c1b0a9876543210"):
                 with self.subTest(module=mod.__name__, filename=filename):
                     self.assertEqual(mod.probable_secret_fields(code, filename), expected)
 
+    def test_javascript_references_to_declared_names_pass(self):
+        cases = [
+            ("server.mjs", "import { readExecutorToken } from './t.mjs';\nconst TOKEN = readExecutorToken();\n"),
+            ("server.mjs", "const NODE_TOKEN_VALUE = load();\nconst h = { Token: NODE_TOKEN_VALUE };\n"),
+            ("server.mjs", "function pleskPassword() {}\nconst password = pleskPassword(host);\n"),
+            ("server.ts", "function f(secrets: S, other) {}\nconst f2 = (secrets) => ({ password: secrets.password });\n"),
+            ("a.js", "const re = /['\"`]/;\nconst { sessionSecret } = cfg;\nconst o = { token: sessionSecret };\n"),
+            ("a.js", "const vaultClient = v();\nconst u = `a ${f({ token: vaultClient.current })} b`;\n"),
+        ]
+        for mod in (gov_managed, gov_bundled):
+            for filename, code in cases:
+                with self.subTest(module=mod.__name__, code=code):
+                    self.assertEqual(mod.probable_secret_fields(code, filename), [])
+
+    def test_javascript_values_and_undeclared_names_still_refuse(self):
+        declared = "const hunterSecretValue = 1;\n"
+        cases = [
+            ("a.mjs", declared + 'const password = "hunterSecretValue";\n', ["password"]),
+            ("a.mjs", declared + "const password = 'hunterSecretValue';\n", ["password"]),
+            ("a.mjs", declared + 'const u = "https://x.test/ token: hunterSecretValue";\n', ["token"]),
+            ("a.mjs", declared + "const u = `https://x.test/ token: hunterSecretValue`;\n", ["token"]),
+            ("a.mjs", declared + "const u = `${a({b: 1})} token: hunterSecretValue`;\n", ["token"]),
+            ("a.mjs", "const u = `https://x.test/?token=fake-test-value`;\n", ["token"]),
+            ("a.mjs", declared + "// password: hunterSecretValue\n", ["password"]),
+            ("a.mjs", declared + "/* password: hunterSecretValue */\n", ["password"]),
+            ("a.mjs", "const hunterSecretValue2 = 1;\nconst o = { token: hunterSecretValue };\n", ["token"]),
+            ("a.mjs", "const o = { token: a1b2c3d4e5f6g7h8 };\n", ["token"]),
+            ("a.mjs", "const o = { token: eyJhbGciOi.eyJzdWIiOi.c2lnbmF0dXJl };\n", ["token"]),
+            ("config.yml", declared + "password: hunterSecretValue\n", ["password"]),
+            (".env", declared + "PASSWORD=fake-test-value", ["PASSWORD"]),
+            ("deploy.sh", declared + "PASSWORD=fake-test-value", ["PASSWORD"]),
+        ]
+        for mod in (gov_managed, gov_bundled):
+            for filename, code, expected in cases:
+                with self.subTest(module=mod.__name__, code=code):
+                    self.assertEqual(mod.probable_secret_fields(code, filename), expected)
+
 
 if __name__ == "__main__":
     unittest.main()

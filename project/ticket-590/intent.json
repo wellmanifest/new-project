@@ -1,0 +1,78 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-590",
+  "summary": "Do not report JavaScript names as secrets",
+  "workstream": "governance",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P1",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-590/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "scripts/governance_check.py",
+    "packages/wellman/src/wellman/_bundled/governance_check.py",
+    "tests/secret_detection_test.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "d27c2562dc9f0d4caa8c0ce77be9db98658e29ac",
+    "targetBranch": "main",
+    "outcome": "GOV-SECRET-001 accepts an unquoted JavaScript or TypeScript reference to a name that the same file declares; quoted values, text in strings, templates and comments, and undeclared names stay refused.",
+    "nonGoals": [
+      "Changing the check for Python, YAML, shell or environment files, or accepting any quoted value."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 30,
+    "budgets": {
+      "maxImplementationFiles": 3,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 1,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Blank strings, templates, comments and regexes at equal offsets, then accept a name path only when its first name is declared in the remaining code. Same code in the managed and the bundled checker.",
+      "components": [
+        {
+          "name": "governance",
+          "paths": [
+            "scripts/governance_check.py",
+            "packages/wellman/src/wellman/_bundled/governance_check.py",
+            "tests/secret_detection_test.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [
+        "scripts/governance_check.py: GOV-SECRET-001 accepts references to declared names in JavaScript and TypeScript"
+      ],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Restore accepted base d27c2562dc9f0d4caa8c0ce77be9db98658e29ac; revert pull request if verification fails."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python3 tests/secret_detection_test.py",
+          "./project/governance-check.sh"
+        ],
+        "evidence": "Governance gate and targeted ticket verification pass."
+      }
+    ]
+  }
+}
