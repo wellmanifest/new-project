@@ -116,13 +116,14 @@ nie ma, walidator wciąż egzekwuje `allowedPaths`, nakładanie zakresów oraz t
 limity plików i zmian publicznego interfejsu z manifestu. Zamknięte starsze
 intenty pozostają czytelne; aktywny ticket musi spełnić bieżący kontrakt repo.
 
-Target z `docker.required=true` musi używać immutable external images. Każdy
-nie-`scratch` Dockerfile `FROM` i każdy scalar Compose `image:` ma postać
-`name@sha256:<64 lowercase hex>`. Flagi `FROM --platform=...` i alias `AS` są
-dozwolone; serwis Compose korzystający tylko z lokalnego `build:` nie musi
-deklarować `image:`. Tagi, `latest`, `${IMAGE}` i skrócone/uppercase digesty
-kończą się `GOV-DOCKER-002`. Kontrola działa offline i nie rozwiązuje tagów
-przez registry.
+Zewnętrzne obrazy w plikach kontenerowych objętych manifestem mają postać
+`name@sha256:<64 lowercase hex>`. Dockerfile dopuszcza też `FROM scratch`,
+flagę `FROM --platform=...` i alias etapu `AS`. Usługa Compose może nazwać
+lokalny wynik budowania w `image:`, jeśli ustawia literalne `pull_policy: never`
+i buduje z katalogu głównego przy użyciu objętego kontrolą `Dockerfile`.
+Kontrola rozpoznaje blok z jawnymi kluczami `services`, `build` oraz
+`pull_policy` w tej samej usłudze. W pozostałych przypadkach wymaga przypiętego
+digestu. Kontrola działa offline i nie rozwiązuje tagów przez registry.
 
 Pierwsza natywna adopcja (bootstrap `fresh` lub `legacy-scaffold`) może dodać
 do zakresu swojego ticketu istniejące pliki kontenerowe, żeby je przypiąć:

@@ -1307,6 +1307,40 @@ grep -Fq 'compose.yml:3' "$fixture/compose-build-tag.out"
 grep -Fq 'for a local-only Compose build, omit image' \
   "$fixture/compose-build-tag.out"
 
+compose_local_build="$fixture/compose-local-build"
+cp -R "$docker_references" "$compose_local_build"
+cat > "$compose_local_build/compose.yml" <<'YAML'
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        BUILD_REVISION: local
+    image: ${APP_IMAGE:-twinstudio-app}:${APP_TAG:-latest}
+    pull_policy: never
+  worker:
+    build: .
+    image: worker:local
+    pull_policy: 'never'
+YAML
+run_check "$compose_local_build" --changed-file src/app.js > "$fixture/compose-local-build.out"
+grep -q '^GOV-PASS:' "$fixture/compose-local-build.out"
+
+cat >> "$compose_local_build/compose.yml" <<'YAML'
+  remote:
+    build: https://example.invalid/build.git
+    image: remote:latest
+    pull_policy: never
+  cached:
+    image: cache:latest
+    pull_policy: never
+YAML
+expect_code GOV-DOCKER-002 run_check "$compose_local_build" --changed-file src/app.js
+run_check "$compose_local_build" --changed-file src/app.js > "$fixture/compose-local-remote.out" || true
+grep -Fq 'compose.yml:16' "$fixture/compose-local-remote.out"
+grep -Fq 'compose.yml:19' "$fixture/compose-local-remote.out"
+
 docker_variable="$fixture/docker-variable"
 cp -R "$docker_references" "$docker_variable"
 printf '%s\n' 'FROM ${BASE_IMAGE} AS runtime' > "$docker_variable/Dockerfile"
