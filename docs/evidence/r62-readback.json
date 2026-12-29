@@ -1,0 +1,59 @@
+{
+  "schema": "wellmanifest.urg/criterion-evidence-record/v1alpha1",
+  "task_ref": "wellmanifest/new-project/manifest-migration-01",
+  "repository": "wellmanifest/new-project",
+  "pr_number": 853,
+  "pr_url": "https://github.com/wellmanifest/new-project/pull/853",
+  "head_sha": "54009fc98629003a94a9f98a2267fe4ce6d33256",
+  "merge_commit": "50e448fc96fcd01a4e27f144e7e6cad4fad12b99",
+  "review_id": "PRR_kwDOTfEh7M8AAAABhDziUg",
+  "fixture_files": {
+    "subprojects/semver/dsl-manifest.json": "d67dbbdac6d9fc511559581be65c21858d7431da42ed1ff9c155c0da41007f56",
+    "governance/semver.lock.json": "a6038e442e100c58e9e7f11a2253f12a42a2df2f1765d46c94b1a10f5ac8c860",
+    "tests/semver-adoption.test.py": "79c32181f52a037b8c4205532d58d2035de78cac36ad774b1917ff49386d7178"
+  },
+  "evidence_records": [
+    {
+      "criterion_id": "wellmanifest/new-project/manifest-migration-01#primary:40f2d94aee5c9eaa",
+      "criterion_version": 1,
+      "criterion_sha256": "40f2d94aee5c9eaa7532f88b17e4137af542aac1cfa7cfe75540edfeee4c4231",
+      "inventory": "development/walidacja/r618/criterion-inventory.json",
+      "source": "github.com/wellmanifest/new-project/pull/850@e5c6440f07c497fb57f375c40be4c3e3131584c1",
+      "observed_at": "2026-12-25T22:17:07Z",
+      "review_id": "PRR_kwDOTfEh7M8AAAABhBDKTQ",
+      "actor": "tom-sapletta-com",
+      "verifier_actor": "app/ifuri-validator-agent",
+      "authority": false,
+      "acceptance_granted": false,
+      "production_gate": "HOLD"
+    },
+    {
+      "criterion_id": "wellmanifest/new-project/manifest-migration-01#history-1:11861688fdb7c663",
+      "criterion_version": 1,
+      "criterion_sha256": "11861688fdb7c663a7b58862931acd5335bf4ecd0bbfce5d2416ff337b043223",
+      "inventory": "development/walidacja/r618/criterion-inventory.json",
+      "source": "github.com/wellmanifest/new-project/pull/850@e5c6440f07c497fb57f375c40be4c3e3131584c1",
+      "observed_at": "2026-12-25T22:17:07Z",
+      "review_id": "PRR_kwDOTfEh7M8AAAABhBDKTQ",
+      "actor": "tom-sapletta-com",
+      "verifier_actor": "app/ifuri-validator-agent",
+      "authority": false,
+      "acceptance_granted": false,
+      "production_gate": "HOLD"
+    },
+    {
+      "criterion_id": "wellmanifest/new-project/manifest-migration-01#r61-semver-vendor:c0f1b8f3a3cd2abd",
+      "criterion_version": 1,
+      "criterion_sha256": "c0f1b8f3a3cd2abd7ae8c65243eb523388b3dd5430d2681b504d90880e5ec286",
+      "inventory": "development/walidacja/r618/criterion-inventory.json",
+      "source": "github.com/wellmanifest/new-project/pull/853@50e448fc96fcd01a4e27f144e7e6cad4fad12b99",
+      "observed_at": "2026-12-26T09:11:55Z",
+      "review_id": "PRR_kwDOTfEh7M8AAAABhDziUg",
+      "actor": "tom-sapletta-com",
+      "verifier_actor": "app/ifuri-validator-agent",
+      "authority": false,
+      "acceptance_granted": false,
+      "production_gate": "HOLD"
+    }
+  ]
+}
