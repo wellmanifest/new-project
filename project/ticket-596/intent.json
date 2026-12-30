@@ -21,7 +21,8 @@
     "scripts/branch_lifecycle_check.py",
     "docs/BRANCH_INTENT_RECONCILIATION.md",
     "error/GOV-CHANGE-LEASE.md",
-    "governance/managed-copies.json"
+    "governance/managed-copies.json",
+    ".github/workflows/ci.yml"
   ],
   "forbiddenPaths": [
     "project/ticket-*/user-*.md"
@@ -41,7 +42,7 @@
     "complexity": "S",
     "estimatedMinutes": 20,
     "budgets": {
-      "maxImplementationFiles": 10,
+      "maxImplementationFiles": 11,
       "maxAffectedComponents": 1,
       "maxPublicInterfaceChanges": 2,
       "maxRuntimeDependencies": 0
@@ -62,7 +63,8 @@
             "scripts/branch_lifecycle_check.py",
             "docs/BRANCH_INTENT_RECONCILIATION.md",
             "error/GOV-CHANGE-LEASE.md",
-            "governance/managed-copies.json"
+            "governance/managed-copies.json",
+            ".github/workflows/ci.yml"
           ]
         }
       ],

@@ -162,6 +162,7 @@ jobs:
           bash tests/work-continuity.test.sh
           python3 tests/work_start_controller_test.py
           python3 tests/change_lease_safety_test.py
+          python3 tests/retire_ticket_branch_test.py
           python3 tests/legacy_terminal_retirement_test.py
           bash tests/governance-activity-performance.test.sh
           bash tests/workspace-lifecycle.test.sh
