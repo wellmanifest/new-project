@@ -1,2 +1,0 @@
-[console_scripts]
-wellman-governance = wellmanifest_governance_runtime.check:main
