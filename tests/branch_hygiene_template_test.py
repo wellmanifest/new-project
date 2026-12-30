@@ -95,6 +95,18 @@ def test_governance_template_caches_pip_only_with_dependency_files():
     ]
 
 
+
+def test_governance_template_cancels_only_outdated_pull_request_runs():
+    """Runs of old heads must not wait for a shared runner; default-branch runs always finish."""
+    text = (REPO_ROOT / "template/files/new-project-governance.workflow.yml").read_text(encoding="utf-8")
+    header = text.partition("\njobs:\n")[0]
+    block = header.partition("\nconcurrency:\n")[2].splitlines()
+    assert block[:2] == [
+        "  group: new-project-governance-${{ github.event.pull_request.number || github.ref }}",
+        "  cancel-in-progress: ${{ github.event_name == 'pull_request' }}",
+    ]
+
+
 def test_closed_pr_preserves_branches_without_write_api_calls():
     """Execute the distributed script: event shape must never authorize deletion."""
     node = shutil.which("node")
