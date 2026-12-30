@@ -1,0 +1,81 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-595",
+  "summary": "Cancel outdated governance runs of a pull request",
+  "workstream": "governance",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-595/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "template/files/new-project-governance.workflow.yml",
+    "tests/branch_hygiene_template_test.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "1d23a14f2602b17a1d7653d2e1f59fedd5c8e1ce",
+    "targetBranch": "main",
+    "outcome": "Outdated governance runs of a pull request no longer hold a shared runner.",
+    "nonGoals": [
+      "No change to jobs, check names, permissions or action pins.",
+      "No adoption of the new revision in other repositories."
+    ],
+    "complexity": "XS",
+    "estimatedMinutes": 10,
+    "budgets": {
+      "maxImplementationFiles": 2,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "One concurrency group per pull request; only pull request events cancel an older run.",
+      "components": [
+        {
+          "name": "governance",
+          "paths": [
+            "template/files/new-project-governance.workflow.yml",
+            "tests/branch_hygiene_template_test.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the pull request."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python3 -m pytest -q tests/branch_hygiene_template_test.py"
+        ],
+        "evidence": "A pull request has one group, so a new event cancels the older run."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "python3 -m pytest -q tests/branch_hygiene_template_test.py"
+        ],
+        "evidence": "Schedule and manual runs do not cancel."
+      }
+    ]
+  }
+}
