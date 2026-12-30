@@ -20,7 +20,8 @@
     "governance/diagnostics.json",
     "scripts/branch_lifecycle_check.py",
     "docs/BRANCH_INTENT_RECONCILIATION.md",
-    "error/GOV-CHANGE-LEASE.md"
+    "error/GOV-CHANGE-LEASE.md",
+    "governance/managed-copies.json"
   ],
   "forbiddenPaths": [
     "project/ticket-*/user-*.md"
@@ -40,7 +41,7 @@
     "complexity": "S",
     "estimatedMinutes": 20,
     "budgets": {
-      "maxImplementationFiles": 9,
+      "maxImplementationFiles": 10,
       "maxAffectedComponents": 1,
       "maxPublicInterfaceChanges": 2,
       "maxRuntimeDependencies": 0
@@ -60,7 +61,8 @@
             "governance/diagnostics.json",
             "scripts/branch_lifecycle_check.py",
             "docs/BRANCH_INTENT_RECONCILIATION.md",
-            "error/GOV-CHANGE-LEASE.md"
+            "error/GOV-CHANGE-LEASE.md",
+            "governance/managed-copies.json"
           ]
         }
       ],
