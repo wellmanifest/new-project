@@ -70,6 +70,39 @@ class PytestBaseTests(unittest.TestCase):
         self.assertEqual(resolved, self.base)
         self.assertEqual(BRIDGE._changed_paths(self.root, resolved), ['changed.py'])
 
+    def merged_pull_request(self, start):
+        """Test merge of a pull request opened at `start` after main moved on."""
+        run = lambda *args: self.git('-C', str(self.root), *args).stdout.strip()
+        run('checkout', '--quiet', '-b', 'ticket/003-fixture', start)
+        (self.root / 'feature.py').write_text('feature = 1\n')
+        run('add', 'feature.py')
+        run('commit', '--quiet', '-m', 'fixture feature')
+        feature = run('rev-parse', 'HEAD')
+        run('checkout', '--quiet', '--detach', self.head)
+        run('merge', '--quiet', '--no-ff', '-m', 'test merge', feature)
+        return feature
+
+    def event(self, base, head):
+        path = self.root.parent / 'event.json'
+        path.write_text(json.dumps({'pull_request': {'base': {'sha': base}, 'head': {'sha': head}}}))
+        os.environ['GITHUB_EVENT_PATH'] = str(path)
+
+    def test_stale_event_base_does_not_blame_merged_work_of_others(self):
+        self.event(self.base, self.merged_pull_request(self.base))
+        resolved = BRIDGE._resolve_base(self.root)
+        self.assertEqual(resolved, self.head)
+        self.assertEqual(BRIDGE._changed_paths(self.root, resolved), ['feature.py'])
+
+    def test_merge_of_another_head_keeps_the_event_base(self):
+        self.merged_pull_request(self.base)
+        self.event(self.base, self.head)
+        self.assertEqual(BRIDGE._resolve_base(self.root), self.base)
+
+    def test_merge_that_does_not_continue_the_event_base_keeps_it(self):
+        feature = self.merged_pull_request(self.base)
+        self.event(feature, feature)
+        self.assertEqual(BRIDGE._resolve_base(self.root), feature)
+
     def test_verified_upstream_preserves_committed_changes(self):
         self.git('-C', str(self.root), 'update-ref', 'refs/remotes/origin/main', self.base)
         resolved = BRIDGE._resolve_base(self.root)
