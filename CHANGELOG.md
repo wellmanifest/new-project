@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [0.20.189] - 2026-12-30
+
+- Retire a leftover ticket branch only after a reviewed owner decision that is bound to its commit, archive and report; the deletion is refused for any other branch state (`#863`, `#864`). [ticket-596]
+- Cancel outdated governance runs of the same pull request in the workflow template (`#862`). [ticket-595]
+
 ## [0.20.188] - 2026-12-28
 
 - Allow a named local Compose build with pulls disabled while preserving external image digest validation (#859). [ticket-592]
