@@ -1,0 +1,112 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-596",
+  "summary": "Retire a leftover ticket branch after a reviewed owner decision",
+  "workstream": "governance",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-596/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "scripts/change_lease_check.py",
+    "packages/wellman/src/wellman/_bundled/change_lease_check.py",
+    "scripts/retire_ticket_branch.py",
+    "tests/retire_ticket_branch_test.py",
+    "governance/package-manifest.json",
+    "governance/diagnostics.json",
+    "scripts/branch_lifecycle_check.py",
+    "docs/BRANCH_INTENT_RECONCILIATION.md",
+    "error/GOV-CHANGE-LEASE.md"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "a58ee9d492189f4762afef8060656f26ab8b1606",
+    "targetBranch": "main",
+    "outcome": "A leftover ticket branch can be retired by a controlled, reviewed operation (#863).",
+    "nonGoals": [
+      "No deletion of any existing branch in this ticket.",
+      "No change for merged branches or live writers."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 20,
+    "budgets": {
+      "maxImplementationFiles": 9,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 2,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "The owner's decision is a record on the protected target branch. The pre-push check and the operation read only that merged record.",
+      "components": [
+        {
+          "name": "branch-retirement",
+          "paths": [
+            "scripts/change_lease_check.py",
+            "packages/wellman/src/wellman/_bundled/change_lease_check.py",
+            "scripts/retire_ticket_branch.py",
+            "tests/retire_ticket_branch_test.py",
+            "governance/package-manifest.json",
+            "governance/diagnostics.json",
+            "scripts/branch_lifecycle_check.py",
+            "docs/BRANCH_INTENT_RECONCILIATION.md",
+            "error/GOV-CHANGE-LEASE.md"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [
+        "New managed tool retire_ticket_branch.py.",
+        "New optional target-owned file .governance/branch-retirements.json."
+      ],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the pull request; without the check every record is ignored."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python3 -m pytest -q tests/retire_ticket_branch_test.py"
+        ],
+        "evidence": "Accepted, missing, foreign and unmerged decisions."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "python3 -m pytest -q tests/retire_ticket_branch_test.py"
+        ],
+        "evidence": "Moved tip, open pull request, worktree and lease."
+      },
+      {
+        "criterion": "AC-03",
+        "commands": [
+          "python3 -m pytest -q tests/retire_ticket_branch_test.py"
+        ],
+        "evidence": "Deletion through the real pre-push hook."
+      },
+      {
+        "criterion": "AC-04",
+        "commands": [
+          "python3 -m pytest -q tests/retire_ticket_branch_test.py"
+        ],
+        "evidence": "All listed cases."
+      }
+    ]
+  }
+}
