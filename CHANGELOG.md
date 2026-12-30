@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.20.190] - 2026-12-30
+
+- Judge a pull request in the pytest governance gate by the base that GitHub merged into it, not by the older base of the event; files of other pull requests no longer cause `GOV-SCOPE-001` (`#866`). [ticket-598]
+
 ## [0.20.189] - 2026-12-30
 
 - Retire a leftover ticket branch only after a reviewed owner decision that is bound to its commit, archive and report; the deletion is refused for any other branch state (`#863`, `#864`). [ticket-596]
