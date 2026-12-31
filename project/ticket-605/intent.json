@@ -1,0 +1,100 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-605",
+  "summary": "Preserve a verified terminal checkout at the merged tip during first adoption (PLF-44521)",
+  "workstream": "governance",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-605/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "scripts/work_start_check.py",
+    "scripts/create_adoption_lock.py",
+    "tests/bootstrap_preserved_worktree_test.py",
+    "tests/work_start_test.py",
+    "docs/STANDARD_UPGRADE.md"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "bd2e78e05af477b102d18fa942b4d4e19e87c2d6",
+    "targetBranch": "main",
+    "outcome": "Umożliwić pierwszą adopcję z zachowaniem zakończonego zadania, którego gałąź wskazuje commit scalenia na głównej gałęzi.",
+    "nonGoals": [
+      "No new authority, takeover or release of a lease",
+      "No edits to retained branches, checkouts, managed files of adopters or the published release",
+      "No changes to the existing v1 interpretation"
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 25,
+    "budgets": {
+      "maxImplementationFiles": 5,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 1,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Wersja v2 zewnętrznego planu zachowania katalogów wiąże jedno takie zadanie z repozytorium, PR-em, oboma rodzicami scalenia, ścieżką, czystym stanem i skrótem zamkniętej dzierżawy. Sprawdzenia są ponawiane przy rezerwacji i odświeżaniu.",
+      "components": [
+        {
+          "name": "governance",
+          "paths": [
+            "scripts/work_start_check.py",
+            "scripts/create_adoption_lock.py",
+            "tests/bootstrap_preserved_worktree_test.py",
+            "tests/work_start_test.py",
+            "docs/STANDARD_UPGRADE.md"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [
+        "Opt-in v2 JSON for --bootstrap-preserved-worktree-plan"
+      ],
+      "dataChanges": [
+        "Bind terminal merge and released lease evidence in the bootstrap receipt."
+      ],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the reviewed change through a separate protected pull request."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python3 tests/bootstrap_preserved_worktree_test.py"
+        ],
+        "evidence": "Pierwsza rezerwacja przekracza numer historyczny i pozostawia dotychczasowe gałęzie, pliki oraz dzierżawy bez zmian."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "python3 tests/work_start_test.py",
+          "python3 tests/bootstrap_preserved_worktree_test.py"
+        ],
+        "evidence": "Brak dowodu zamknięcia, sprzeczne dzierżawy, zmiana planu, niezgodne scalenie lub zmieniony katalog powodują odmowę."
+      },
+      {
+        "criterion": "AC-03",
+        "commands": [
+          "./project/governance-check.sh"
+        ],
+        "evidence": "Kontrole zachowują obsługę planu v1 i wymagania dotyczące niezależnego przeglądu."
+      }
+    ]
+  }
+}

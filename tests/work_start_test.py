@@ -187,6 +187,51 @@ class WorkStartTest(unittest.TestCase):
         self.assertEqual(result.stdout.strip(), "governance/manifest.hub.json")
         self.assertFalse(any((self.root / "project").glob("ticket-*")))
 
+    def test_terminal_proof_is_not_inferred_from_clean_equal_heads(self):
+        path = self.root / ".worktrees/ticket-025--release"
+        self.git(self.root, "worktree", "add", "-b", "ticket/025-release", str(path))
+        original = self.git(self.root, "worktree", "list", "--porcelain")
+        with self.assertRaises(start.ObservationError):
+            start.bootstrap_preserved_worktrees(self.root, self.base)
+        with self.assertRaises(start.ObservationError):
+            start.bootstrap_historical_refs(self.root, self.base)
+        self.assertEqual(self.git(self.root, "worktree", "list", "--porcelain"), original)
+
+    def test_terminal_record_requires_one_closed_legacy_shape_even_with_matching_digest(self):
+        name = "ticket-025--release"
+        rel = ".worktrees/" + name
+        lease = self.root / ".subactor/leases" / (name + ".json")
+        lease.parent.mkdir(parents=True)
+        record = dict(ticketId="ticket-025", phase="released", owner="agent:fixture",
+                      ownerSession="fixture-025", worktree=rel, createdAt="2026-01-01T00:00:00Z")
+        cutoff = start.datetime.fromisoformat("2026-06-01T00:00:00+00:00")
+
+        def verify(raw):
+            lease.write_bytes(raw)
+            entry = dict(branch="refs/heads/ticket/025-release", worktreePath=rel,
+                         terminalTip={"releasedLeaseSha256": hashlib.sha256(raw).hexdigest()})
+            start._released_tip_lease(self.root, entry, cutoff)
+
+        valid = json.dumps(record).encode()
+        verify(valid)
+        for override in (dict(ticketId="ticket-024"), dict(phase="claimed"), dict(owner=" "),
+                         dict(ownerSession="../other"), dict(worktree=rel + "/.."), dict(fencingToken=1),
+                         dict(createdAt="2026-12-01T00:00:00Z"), dict(createdAt="2026-01-01"),
+                         dict(expiresAt="2099-01-01T00:00:00Z"), dict(ownerSession=None)):
+            with self.subTest(override=override), self.assertRaises(start.ObservationError):
+                verify(json.dumps({**record, **override}).encode())
+        for corrupt in (b'{', b'[]', b'{"phase":"active",' + valid[1:], b'{}'):
+            with self.subTest(corrupt=corrupt), self.assertRaises(start.ObservationError):
+                verify(corrupt)
+        alias = lease.with_name("another.json")
+        for extra in (dict(ticketId="ticket-025"), dict(branchRef="refs/heads/ticket/025-release"),
+                      dict(worktreeId=name), dict(worktree=rel)):
+            alias.write_text(json.dumps(extra))
+            with self.subTest(extra=extra), self.assertRaises(start.ObservationError):
+                verify(valid)
+        alias.unlink()
+        verify(valid)
+
     def test_clean_primary_is_candidate_not_authority(self):
         self.assertEqual(self.report()["route"], "NEW_TICKET_CANDIDATE")
 

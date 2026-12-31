@@ -331,7 +331,7 @@ def unchanged_committed_legacy_carriers(root, head):
             raise ObservationError("Changed legacy carrier requires owner reconciliation")
 
 
-def bootstrap_historical_refs(root, head):
+def bootstrap_historical_refs(root, head, *, preserved_noncanonical=None):
     """Observe integrated history only; preserve refs and independent ownership."""
     refs = git(root, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads/ticket/")
     if not refs:
@@ -343,6 +343,12 @@ def bootstrap_historical_refs(root, head):
         ref, sha = line.split(" ", 1)
         # Equality is ambiguous: a newly reserved writer may still be at base.
         # A checked merge-base also refuses missing/unreadable ancestry.
+        if sha == head and preserved_noncanonical is not None:
+            checked = bootstrap_preserved_worktrees(root, head, preserved_noncanonical=preserved_noncanonical)
+            if any(row.get("terminalTip") and row["registration"]["branch"] == ref
+                   for row in checked["preserved"]):
+                names.add(ref)
+                continue
         if sha == head or git(root, "merge-base", head, sha).strip() != sha:
             raise ObservationError("Bootstrap ticket ref is not strictly integrated")
         names.add(ref)
@@ -351,6 +357,8 @@ def bootstrap_historical_refs(root, head):
         raise ObservationError("Bootstrap lease observation unavailable")
     for path in leases.glob("*.json"):
         lease = read_json(path)
+        if not isinstance(lease, dict):
+            raise ObservationError("Bootstrap historical lease is unreadable")
         if lease.get("branchRef") not in names:
             continue
         try:
@@ -520,6 +528,7 @@ def bootstrap_scaffold_at_head(root, head):
 
 
 PRESERVED_NONCANONICAL_PLAN_SCHEMA = "new-project.bootstrap-preserved-worktrees-plan/v1"
+PRESERVED_TIP_PLAN_SCHEMA = "new-project.bootstrap-preserved-worktrees-plan/v2"
 PRESERVED_NONCANONICAL_AUTHORITIES = frozenset({
     "manual-owner-override",
     "trusted-validator-app",
@@ -618,12 +627,95 @@ def _check_noncanonical_leases(root, branch, worktree_name):
             raise ObservationError("Bootstrap preserved noncanonical worktree retains an active or unclosed lease")
 
 
+def _terminal_tip_layout(entry):
+    """The extra proof is only valid for a single exact canonical branch/path pair."""
+    proof = entry["terminalTip"]
+    branch = entry["branch"]
+    match = re.fullmatch(r"refs/heads/ticket/([0-9]{3,})-([a-z0-9]+(?:-[a-z0-9]+)*)", branch) if isinstance(branch, str) else None
+    if (not match or entry["worktreePath"] != f".worktrees/ticket-{match[1]}--{match[2]}"
+            or not isinstance(proof, dict) or set(proof) != {"baseParentSha", "pullHeadSha", "releasedLeaseSha256"}
+            or any(not isinstance(value, str) or not re.fullmatch(
+                r"[0-9a-f]{64}" if key == "releasedLeaseSha256" else r"[0-9a-f]{40}", value)
+                   for key, value in proof.items())
+            or proof["baseParentSha"] == proof["pullHeadSha"]):
+        raise ObservationError("Bootstrap terminal tip layout or merge proof is invalid")
+
+
+def _released_tip_lease(root, entry, merged):
+    """Accept only the closed legacy record. A second binding is ambiguous even if expired."""
+    rel = entry["worktreePath"]
+    name = Path(rel).name
+    ticket = name.split("--", 1)[0]
+    directory = root / ".subactor/leases"
+    expected = directory / (name + ".json")
+    if directory.parent.is_symlink() or directory.is_symlink() or not directory.is_dir():
+        raise ObservationError("Bootstrap terminal lease directory is unavailable")
+    try:
+        paths = list(directory.iterdir())
+        if expected not in paths:
+            raise ObservationError("Bootstrap terminal lease is missing")
+        for path in paths:
+            if path.suffix != ".json":
+                continue
+            info = path.lstat()
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > 65536:
+                raise ObservationError("Bootstrap terminal lease file is unsafe")
+            raw = path.read_bytes()
+            lease = json.loads(raw, object_pairs_hook=_unique_json_pairs)
+            if not isinstance(lease, dict):
+                raise ObservationError("Bootstrap terminal lease is unreadable")
+            if path != expected:
+                if (path.name.startswith(ticket + "--") or path.stem == ticket
+                        or lease.get("ticketId") == ticket or lease.get("branchRef") == entry["branch"]
+                        or lease.get("worktreeId") == name or lease.get("worktree") == rel):
+                    raise ObservationError("Bootstrap terminal lease is ambiguous")
+                continue
+            if (hashlib.sha256(raw).hexdigest() != entry["terminalTip"]["releasedLeaseSha256"]
+                    or set(lease) != {"ticketId", "phase", "owner", "ownerSession", "worktree", "createdAt"}
+                    or lease["ticketId"] != ticket or lease["phase"] != "released" or lease["worktree"] != rel
+                    or not re.fullmatch(r"agent:[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}", lease["owner"])
+                    or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}", lease["ownerSession"])
+                    or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", lease["createdAt"])
+                    or datetime.fromisoformat(lease["createdAt"].replace("Z", "+00:00")) > merged):
+                raise ObservationError("Bootstrap terminal lease is not the bound released record")
+    except ObservationError:
+        raise
+    except (OSError, ValueError, TypeError, RecursionError) as error:
+        raise ObservationError("Bootstrap terminal lease observation failed") from error
+
+
+def _verify_terminal_tip(root, head, spec, entry, checksum):
+    """Verify a two-parent GitHub merge on the primary's recorded origin default branch."""
+    proof = entry["terminalTip"]
+    evidence = entry["mergeEvidence"]
+    merged = datetime.fromisoformat(evidence["mergedAt"].replace("Z", "+00:00"))
+    repo = spec["repository"]
+    origin = git(root, "remote", "get-url", "origin").strip()
+    default = git(root, "symbolic-ref", "refs/remotes/origin/HEAD").strip()
+    target = git(root, "symbolic-ref", "HEAD").strip()
+    branch = entry["branch"].removeprefix("refs/heads/")
+    subject = f'Merge pull request #{evidence["pullRequest"]} from {repo.split("/")[0]}/{branch}'
+    parents = proof["baseParentSha"] + " " + proof["pullHeadSha"]
+    if (merged.microsecond or entry["headSha"] != head or evidence["mergeCommitSha"] != head
+            or entry["dirtyDigest"] != checksum
+            or not re.fullmatch(r"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)"
+                                + re.escape(repo) + r"(?:\.git)?", origin)
+            or not target.startswith("refs/heads/") or default != "refs/remotes/origin/" + target.removeprefix("refs/heads/")
+            or git(root, "rev-parse", "HEAD").strip() != head or git(root, "rev-parse", default).strip() != head
+            or git(root, "symbolic-ref", "-q", entry["branch"], optional=True) is not None
+            or git(root, "show", "-s", "--format=%P%n%ct%n%s", head).splitlines()
+            != [parents, str(int(merged.timestamp())), subject]):
+        raise ObservationError("Bootstrap terminal checkout does not match the recorded merge")
+    _released_tip_lease(root, entry, merged)
+
+
 def normalize_preserved_noncanonical_spec(spec, *, require_plan_sha=True):
     if not isinstance(spec, dict):
         raise ObservationError("Bootstrap preserved noncanonical spec must be an object")
     expected_keys = ({"schema", "repository", "planSha256", "checkouts"} if require_plan_sha
                      else {"schema", "repository", "checkouts"})
-    if set(spec) != expected_keys or spec.get("schema") != PRESERVED_NONCANONICAL_PLAN_SCHEMA:
+    with_tip = spec.get("schema") == PRESERVED_TIP_PLAN_SCHEMA
+    if set(spec) != expected_keys or (not with_tip and spec.get("schema") != PRESERVED_NONCANONICAL_PLAN_SCHEMA):
         raise ObservationError("Bootstrap preserved noncanonical schema or keys are invalid")
     repo = spec.get("repository")
     if not isinstance(repo, str) or not REPOSITORY_REF.fullmatch(repo):
@@ -639,20 +731,25 @@ def normalize_preserved_noncanonical_spec(spec, *, require_plan_sha=True):
     seen_paths = set()
     seen_branches = set()
     normalized_entries = []
+    if with_tip and sum(isinstance(entry, dict) and "terminalTip" in entry for entry in checkouts) != 1:
+        raise ObservationError("Bootstrap v2 requires exactly one terminal tip")
     for entry in checkouts:
-        if (not isinstance(entry, dict)
-                or set(entry) != {"worktreePath", "branch", "headSha", "dirtyDigest", "mergeEvidence"}):
+        tip = with_tip and isinstance(entry, dict) and "terminalTip" in entry
+        keys = {"worktreePath", "branch", "headSha", "dirtyDigest", "mergeEvidence"}
+        if not isinstance(entry, dict) or set(entry) != (keys | {"terminalTip"} if tip else keys):
             raise ObservationError("Bootstrap preserved noncanonical checkout fields are invalid")
         worktree_path = entry["worktreePath"]
         branch = entry["branch"]
         head_sha = entry["headSha"]
         dirty_digest = entry["dirtyDigest"]
         evidence = entry["mergeEvidence"]
-        if (not isinstance(worktree_path, str)
+        if tip:
+            _terminal_tip_layout(entry)
+        elif (not isinstance(worktree_path, str)
                 or not PRESERVED_NONCANONICAL_WORKTREE_RE.fullmatch(worktree_path)
                 or CANONICAL_TICKET_WORKTREE_RE.fullmatch(worktree_path)):
             raise ObservationError("Bootstrap preserved noncanonical worktreePath is invalid")
-        if (not isinstance(branch, str) or not branch.startswith("refs/heads/")
+        if not tip and (not isinstance(branch, str) or not branch.startswith("refs/heads/")
                 or branch.startswith("refs/heads/ticket/")
                 or any(c.isspace() or ord(c) < 32 for c in branch)):
             raise ObservationError("Bootstrap preserved noncanonical branch is invalid")
@@ -700,15 +797,18 @@ def normalize_preserved_noncanonical_spec(spec, *, require_plan_sha=True):
                 "authority": authority,
             },
         })
-    normalized_entries.sort(key=lambda item: item["worktreePath"])
-    result = {"schema": PRESERVED_NONCANONICAL_PLAN_SCHEMA, "repository": repo, "checkouts": normalized_entries}
+        if tip:
+            normalized_entries[-1]["terminalTip"] = dict(entry["terminalTip"])
+    if not with_tip:
+        normalized_entries.sort(key=lambda item: item["worktreePath"])
+    result = {"schema": spec["schema"], "repository": repo, "checkouts": normalized_entries}
     if require_plan_sha:
         result["planSha256"] = spec["planSha256"]
     return result
 
 
 def bootstrap_preserved_worktrees(root, head, *, preserved_noncanonical=None):
-    """Observe canonical integrated and verified terminal noncanonical checkouts; never retire or take over them.
+    """Observe integrated checkouts and explicit terminal evidence without taking ownership.
 
     The existing historical-ref lease check remains independently required.
     Callers compare repeated observations; cleanliness is not writer authority.
@@ -728,6 +828,12 @@ def bootstrap_preserved_worktrees(root, head, *, preserved_noncanonical=None):
         primary_branch = (git(root, "symbolic-ref", "--quiet", "HEAD", optional=True) or "").strip()
         if primary_branch and any(entry["branch"] == primary_branch for entry in spec["checkouts"]):
             raise ObservationError("Bootstrap preserved noncanonical branch cannot match primary branch")
+        if spec["schema"] == PRESERVED_TIP_PLAN_SCHEMA:
+            plan = {key: value for key, value in spec.items() if key != "planSha256"}
+            plan.update(baseSha=head, commonGitDir=common, grantsWriterAuthority=False,
+                        grantsPublicationAuthority=False)
+            if digest(plan) != spec["planSha256"]:
+                raise ObservationError("Bootstrap terminal tip plan binding changed")
         by_path = {str(root / entry["worktreePath"]): entry for entry in spec["checkouts"]}
     observed = []
     for item in inventory[1:]:
@@ -741,7 +847,8 @@ def bootstrap_preserved_worktrees(root, head, *, preserved_noncanonical=None):
                     or not path.is_dir()):
                 raise ObservationError("Bootstrap worktree is not a preserved canonical checkout")
             sha = git(path, "rev-parse", "HEAD").strip()
-            if (sha != item["HEAD"] or sha == head
+            retained = by_path.get(item["worktree"])
+            if (sha != item["HEAD"] or (sha == head) != (retained is not None)
                     or git(root, "merge-base", head, sha).strip() != sha
                     or git(root, "rev-parse", branch).strip() != sha
                     or git(path, "symbolic-ref", "HEAD").strip() != branch
@@ -757,7 +864,14 @@ def bootstrap_preserved_worktrees(root, head, *, preserved_noncanonical=None):
             _, checksum, dirty = dirty_observation(path)
             if dirty:
                 raise ObservationError("Bootstrap preserved worktree changed during observation")
-            observed.append({"registration": item, "dirtyDigest": checksum})
+            record = {"registration": item, "dirtyDigest": checksum}
+            if retained:
+                if retained["branch"] != branch or "terminalTip" not in retained:
+                    raise ObservationError("Bootstrap terminal tip registration changed")
+                _verify_terminal_tip(root, head, spec, retained, checksum)
+                matched.add(item["worktree"])
+                record["terminalTip"] = retained
+            observed.append(record)
         elif preserved_noncanonical is not None and item.get("worktree") in by_path:
             entry = by_path[item["worktree"]]
             path = root / entry["worktreePath"]
@@ -895,8 +1009,8 @@ def bootstrap_owned_paths(root, manifest, expected_digest):
     common = git(root, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()
     validate_bootstrap_receipt(root, receipt, head, common)
     reservation = bootstrap_prior_reservation(root, head, common)
-    historical_refs = bootstrap_historical_refs(root, head)
     preserved_noncanonical = receipt.get("preservedNoncanonicalWorktrees")
+    historical_refs = bootstrap_historical_refs(root, head, preserved_noncanonical=preserved_noncanonical)
     preserved_worktrees = bootstrap_preserved_worktrees(
         root, head, preserved_noncanonical=preserved_noncanonical,
     )
@@ -907,7 +1021,8 @@ def bootstrap_owned_paths(root, manifest, expected_digest):
 
     verify_bootstrap_files(root, files, managed)
     if (git(root, "rev-parse", "HEAD").strip() != head
-            or bootstrap_historical_refs(root, head) != historical_refs
+            or read_json(receipt_path) != receipt
+            or bootstrap_historical_refs(root, head, preserved_noncanonical=preserved_noncanonical) != historical_refs
             or bootstrap_preserved_worktrees(
                 root, head, preserved_noncanonical=preserved_noncanonical,
             ) != preserved_worktrees
@@ -2189,7 +2304,7 @@ def inspect(root, workstream, requested_paths=(), ticket=None, storage=None,
             normalized_preserved = normalize_preserved_noncanonical_spec(preserved_spec)
             verified_noncanonical = {
                 str((primary / item["worktreePath"]).resolve()): item
-                for item in normalized_preserved["checkouts"]
+                for item in normalized_preserved["checkouts"] if "terminalTip" not in item
             }
     database = primary_database(root) if mode == "sqlite" else None
     records = {item["ticket"]: item for item in load_input(root, database=database)} if database and database.exists() else {}
