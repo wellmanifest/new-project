@@ -4,6 +4,8 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, closed]
   schedule:
+    # Adoption spreads daily audits from 02:05 to 04:54 UTC by repository.
+    # new-project:spread-daily-v1
     - cron: "17 3 * * *"
   workflow_dispatch:
 
