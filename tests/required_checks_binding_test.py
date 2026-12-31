@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Adoption binds required checks to the real repository on the first pass; disposable fixtures only."""
 from contextlib import redirect_stderr, redirect_stdout
+import hashlib
 import importlib.util
 import io
 import json
@@ -64,6 +65,47 @@ class RequiredChecksBindingTest(unittest.TestCase):
         self.assertEqual(repository, adopter.UNRESOLVED_ADOPTER)
         self.assertIn("UNBOUND .governance/required-checks.json keeps unresolved/adopter", output)
         self.assertIn("--repository OWNER/NAME", output)
+
+    def test_daily_schedule_is_bound_on_install_and_upgrade(self):
+        target = ".github/workflows/new-project-governance.yml"
+        for repository, cron in (("example/alpha", b"5 4"), ("Example/BETA", b"50 4")):
+            with self.subTest(repository=repository):
+                payloads = {adopter.CHECKS_TARGET: SEED, target: WORKFLOW}
+                adopter.project_inherited_required_checks(self.root, payloads, repository=repository)
+                expected = WORKFLOW.replace(b'cron: "17 3 ', b'cron: "' + cron + b' ')
+                self.assertNotEqual(expected, WORKFLOW)
+                self.assertEqual(payloads[target], expected)
+                self.assertEqual(expected.count(b"- cron:"), 1)
+                # The next adoption starts with immutable source bytes and a
+                # target-owned declaration. Only the cron may differ.
+                declaration = payloads[adopter.CHECKS_TARGET]
+                upgraded = {target: WORKFLOW, adopter.CHECKS_TARGET: declaration}
+                adopter.project_inherited_required_checks(self.root, upgraded)
+                self.assertEqual(upgraded, payloads)
+                lock = json.loads(adopter.lock_content(
+                    self.root, "1" * 40, "1.0.0", upgraded, {target}, "published"))
+                self.assertEqual(lock["managedFiles"][target], hashlib.sha256(expected).hexdigest())
+
+    def test_daily_schedule_preserves_legacy_and_unbound_sources(self):
+        target = ".github/workflows/new-project-governance.yml"
+        legacy = b"\n".join(line for line in WORKFLOW.split(b"\n") if b"spread-daily-v1" not in line)
+        self.assertNotEqual(legacy, WORKFLOW)
+        payloads = {target: legacy, adopter.CHECKS_TARGET: SEED}
+        adopter.project_inherited_required_checks(self.root, payloads, repository="example/alpha")
+        self.assertEqual(payloads[target], legacy)
+        payloads = {target: WORKFLOW, adopter.CHECKS_TARGET: SEED}
+        with redirect_stderr(io.StringIO()):
+            adopter.project_inherited_required_checks(self.root, payloads)
+        self.assertEqual(payloads[target], WORKFLOW)
+
+    def test_daily_projection_rejects_an_ambiguous_marker_or_invalid_binding(self):
+        project = adopter.governance_workflow_projection
+        self.assertEqual(project(WORKFLOW, "EXAMPLE/alpha"), project(WORKFLOW, "example/ALPHA"))
+        for broken in (WORKFLOW + WORKFLOW, WORKFLOW.replace(b"17 3 * * *", b"@daily")):
+            with self.assertRaises(SystemExit):
+                project(broken, "example/alpha")
+        with self.assertRaises(SystemExit):
+            project(WORKFLOW, "example/alpha\nother")
 
     def test_cli_rejects_a_malformed_or_placeholder_repository(self):
         for value in ("not-a-ref", "unresolved/adopter", "a/b/c"):

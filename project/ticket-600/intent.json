@@ -1,0 +1,90 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-600",
+  "summary": "Spread daily governance checks across repositories during adoption",
+  "workstream": "governance",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-600/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "scripts/create_adoption_lock.py",
+    "tests/required_checks_binding_test.py",
+    "template/files/new-project-governance.workflow.yml"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "adad41a1600bc09af252a1f341e2c02de89da37f",
+    "targetBranch": "main",
+    "outcome": "Spread daily governance checks across repositories during adoption",
+    "nonGoals": [
+      "No changes to review policy, checks, runner credentials or live repositories.",
+      "No automatic rollout or release."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 20,
+    "budgets": {
+      "maxImplementationFiles": 3,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Assign one deterministic daily cron at adoption from the repository in required-checks. Mark the template revision that opts into the projection and reproduce it for the original bootstrap receipt.",
+      "components": [
+        {
+          "name": "governance",
+          "paths": [
+            "scripts/create_adoption_lock.py",
+            "tests/required_checks_binding_test.py",
+            "template/files/new-project-governance.workflow.yml"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert this change and adopt the reviewed fallback version. Existing installations are unchanged until adoption."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python3 tests/required_checks_binding_test.py"
+        ],
+        "evidence": "Exact time vectors, initial and existing repositories, one daily event and all other bytes preserved."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "python3 -m pytest -q tests/bootstrap_upgrade_receipt_test.py"
+        ],
+        "evidence": "Existing and marked templates, managed content hashes and previous receipt checks."
+      },
+      {
+        "criterion": "AC-03",
+        "commands": [
+          "./project/governance-check.sh"
+        ],
+        "evidence": "Adoption replay, fleet distribution, governance and independent exact revision review."
+      }
+    ]
+  }
+}

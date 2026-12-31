@@ -46,6 +46,8 @@ UNRESOLVED_ADOPTER = "unresolved/adopter"
 CHECKS_SOURCE = "template/files/required-checks.template.json"
 CHECKS_SOURCE_LEGACY = "governance/required-checks.json"
 CHECKS_TARGET = ".governance/required-checks.json"
+GOVERNANCE_WORKFLOW_TARGET = ".github/workflows/new-project-governance.yml"
+DAILY_MARKER = b"    # new-project:spread-daily-v1\n"
 TICKET_ALLOCATION_SOURCE = "governance/ticket-allocation.json"
 TICKET_ALLOCATION_TARGET = ".governance/ticket-allocation.json"
 ALLOWED_EXTENDABLE = {
@@ -2055,6 +2057,26 @@ def bootstrap_reusable_declaration(
     return derived
 
 
+def governance_workflow_projection(content: bytes, repository: str | None) -> bytes:
+    """Render a single daily slot. Unmarked publications retain their original bytes."""
+    if DAILY_MARKER not in content:
+        return content
+    default = b'    - cron: "17 3 * * *"\n'
+    if (content.count(DAILY_MARKER) != 1 or content.count(b"    - cron:") != 1
+            or DAILY_MARKER + default not in content):
+        raise SystemExit("ambiguous daily governance schedule in the published template")
+    if repository is None or repository == UNRESOLVED_ADOPTER:
+        return content
+    if not isinstance(repository, str) or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository):
+        raise SystemExit("daily governance schedule requires an OWNER/NAME binding")
+    # Keep the v1 mapping stable across processes, clones and upgrades. Leave
+    # five minutes free at either end of each hour on the shared runner.
+    digest = hashlib.sha256(repository.lower().encode("ascii")).digest()
+    hour, minute = divmod(int.from_bytes(digest[:4], "big") % 150, 50)
+    cron = f'    - cron: "{minute + 5} {hour + 2} * * *"\n'.encode("ascii")
+    return content.replace(default, cron)
+
+
 def project_inherited_required_checks(
     target_root: Path,
     payloads: dict[str, bytes],
@@ -2069,6 +2091,11 @@ def project_inherited_required_checks(
     declaration must describe that workflow, rather than the hub's unrelated
     CI jobs.  A target-owned declaration is an extension and is never changed.
     """
+    def bind_daily_schedule(repository: str | None) -> None:
+        if GOVERNANCE_WORKFLOW_TARGET in payloads:
+            payloads[GOVERNANCE_WORKFLOW_TARGET] = governance_workflow_projection(
+                payloads[GOVERNANCE_WORKFLOW_TARGET], repository)
+
     raw = payloads.get(CHECKS_TARGET)
     if raw is None:
         path = target_root / CHECKS_TARGET
@@ -2084,6 +2111,8 @@ def project_inherited_required_checks(
     }:
         if bootstrap_plan is not None:
             raise SystemExit("bootstrap plan cannot replace a target-owned check declaration")
+        if isinstance(document, dict):
+            bind_daily_schedule(document.get("repository"))
         return
     workflow_payloads = {
         target: content
@@ -2130,6 +2159,7 @@ def project_inherited_required_checks(
             + ", ".join(str(value) for value in callers)
         )
     payloads[CHECKS_TARGET] = json_bytes(derived)
+    bind_daily_schedule(derived["repository"])
 
 
 def report_missing_target_prerequisites(paths: list[str]) -> None:
@@ -2444,6 +2474,13 @@ def refreshed_bootstrap_receipt(standard_root: Path, root: Path, revision: str,
         original = git_bytes(standard_root, previous, str(item["source"]))
         if name == MANIFEST_BASE_TARGET:
             original = manifest_projection(original)
+        if name == GOVERNANCE_WORKFLOW_TARGET and DAILY_MARKER in original:
+            # Replay the previous source, never the candidate workflow. The
+            # target-owned check declaration must still match its seed below.
+            checks = load_json_bytes(plan_path(root, CHECKS_TARGET).read_bytes(), CHECKS_TARGET)
+            if not isinstance(checks, dict):
+                raise SystemExit("bootstrap required checks must be an object")
+            original = governance_workflow_projection(original, checks.get("repository"))
         if hashlib.sha256(original).hexdigest() != receipt["files"][name]:
             raise SystemExit("bootstrap receipt differs from its original published package")
     admissible = {str(item["target"]) for item in files} | {".gitignore", ".governance/manifest.lock.json"}
