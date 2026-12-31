@@ -1,4 +1,5 @@
 """Governance resolution shares observations and rejects invalidated inactivity."""
+import itertools
 from pathlib import Path
 import subprocess
 import sys
@@ -53,8 +54,10 @@ class GovernanceActivityPerformanceTests(unittest.TestCase):
     def test_registry_change_retains_every_active_projection(self):
         self.assert_invalidated(lambda: self.registry.write_text("{}"))
 
-    def test_target_change_retains_every_active_projection(self):
-        self.assert_invalidated(lambda: self.git("update-ref", "refs/remotes/origin/main", self.head))
+    def test_lasting_target_changes_retain_every_active_projection(self):
+        # One change is inspected again; see test_governance_gate_repeats_an_invalidated_inspection.
+        targets = itertools.cycle((self.head, self.terminal))
+        self.assert_invalidated(lambda: self.git("update-ref", "refs/remotes/origin/main", next(targets)))
 
     def test_policy_change_retains_every_active_projection(self):
         self.assert_invalidated(lambda: (self.root / "governance/ticket-activity.json").write_text("{}"))

@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+import governance_check as gate
 import ticket_activity as activity
 import worktree_overlap_check as overlap
 
@@ -250,6 +251,34 @@ class BatchTests(unittest.TestCase):
         ):
             _, persistent_errors = overlap.ticket_scopes(self.root)
         self.assertTrue(any('Git state changed during activity inspection; retry' in e for e in persistent_errors))
+
+    def test_governance_gate_repeats_an_invalidated_inspection(self):
+        records = [gate.TicketRecord(t, 'IN_PROGRESS', None, {}, None) for t in self.tickets]
+        original, calls = gate.resolve_ticket_activity, []
+
+        def flip(limit):
+            def resolve(*args, **kwargs):
+                result = original(*args, **kwargs)
+                if args[1] == self.tickets[0]:
+                    if len(calls) < limit:
+                        target = self.head if len(calls) % 2 == 0 else self.terminal
+                        self.git('update-ref', 'refs/remotes/origin/main', target)
+                    calls.append(args[1])
+                return result
+            return resolve
+
+        for limit, attempts, expected in ((0, 1, 0), (1, 2, 0), (99, 3, 1)):
+            with self.subTest(changes=limit):
+                calls.clear()
+                self.git('update-ref', 'refs/remotes/origin/main', self.terminal)
+                report = gate.Report(self.root)
+                with patch.object(gate, 'resolve_ticket_activity', side_effect=flip(limit)):
+                    active = gate.active_ticket_records(self.root, {}, records, report)
+                self.assertEqual(len(calls), attempts)
+                self.assertEqual([f.code for f in report.findings], [gate.TICKET_ACTIVITY_ERROR] * expected)
+                if expected:
+                    # Nothing from an invalidated inspection may retire a ticket.
+                    self.assertEqual(active, records)
 
     def test_sibling_worktree_commit_does_not_invalidate_inspected_checkout_batch(self):
         sibling_a = Path(self.temp.name) / 'wt-099'
