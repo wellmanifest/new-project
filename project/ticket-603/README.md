@@ -16,7 +16,7 @@ Przewodnik nie mówi, gdzie umieścić testy takiej zmiany (PLF-37136). Ticket t
 - [x] AC-01: Przewodnik opisuje istniejące i nowe pliki testów zmiany integracyjnej.
 
 ## Ryzyka i Uwagi
-- Risk 1: {Opis ryzyka i mitygacja}
+- Zmiana dotyczy tylko dokumentacji; reguła i jej kontrola pozostają bez zmian.
 
 ## Granica katalogu
 
