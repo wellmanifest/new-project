@@ -16,6 +16,7 @@ sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import work_start_check as start
+import change_lease_check as leases
 import jsonschema
 
 spec = importlib.util.spec_from_file_location("start_fixtures", ROOT / "tests/work_start_test.py")
@@ -177,6 +178,165 @@ class KnownCausesTest(unittest.TestCase):
         self.tool("import time; time.sleep(30)")
         with patch.object(start, "KNOWN_CAUSES_SECONDS", 0.2):
             self.assertEqual(self.start("--allocation-check")[0], 0)
+
+
+class ScopeReconciliationContractTest(unittest.TestCase):
+    """Synthetic contract checks for reconciling a mandatory docs/README.md link (PLF-44487)."""
+
+    @staticmethod
+    def _synthetic_lease(scope_hash: str) -> dict:
+        return {
+            "schema": leases.LEASE_SCHEMA,
+            "leaseId": "lease-synth-docs",
+            "repositoryRef": "example/project",
+            "targetBranch": "main",
+            "ticketId": "ticket-010",
+            "workstream": "integration",
+            "scopeHash": scope_hash,
+            "branchRef": "refs/heads/ticket/010-analysis-doc",
+            "worktreeId": "ticket-010--analysis-doc",
+            "ownerActor": "agent:owner-a",
+            "ownerSession": "session-owner-a",
+            "phase": "editing",
+            "leaseRevision": 2,
+            "fencingToken": 3,
+            "issuedAt": "2026-12-31T20:00:00Z",
+            "expiresAt": "2026-12-31T22:00:00Z",
+            "heartbeatAt": "2026-12-31T20:30:00Z",
+            "headSha": None,
+            "pullRequest": None,
+            "validatorRunId": None,
+            "publicationFrozen": False,
+            "planHash": "1" * 64,
+            "previousReceiptRef": "receipt://change-lease/lease-synth-docs/req-001",
+            "eventSequence": 2,
+        }
+
+    @staticmethod
+    def _accepted_replacement_receipt(receipt_ref: str = "receipt://change-lease/lease-synth-new/req-001") -> dict:
+        return {
+            "schema": leases.RECEIPT_SCHEMA,
+            "requestId": "req-001",
+            "leaseId": "lease-synth-new",
+            "previousRevision": 1,
+            "leaseRevision": 2,
+            "previousFencingToken": 1,
+            "fencingToken": 2,
+            "action": "release",
+            "outcome": "accepted",
+            "code": None,
+            "phaseBefore": "closed",
+            "phaseAfter": "released",
+            "headSha": "a" * 40,
+            "pullRequest": 12,
+            "receiptRef": receipt_ref,
+            "occurredAt": "2026-12-31T20:45:00Z",
+        }
+
+    @staticmethod
+    def _supersede_request(**overrides) -> dict:
+        req = {
+            "schema": leases.REQUEST_SCHEMA,
+            "requestId": "req-supersede-1",
+            "leaseId": "lease-synth-docs",
+            "action": "supersede",
+            "expectedRevision": 2,
+            "expectedFencingToken": 3,
+            "expectedPhase": "editing",
+            "requestedBy": "agent:owner-a",
+            "idempotencyKey": "idem-supersede-1",
+            "targetHeadSha": None,
+            "replacementReceiptRef": "receipt://change-lease/lease-synth-new/req-001",
+            "authorityRef": "grant://synthetic/docs-readme-reconcile",
+            "requestedAt": "2026-12-31T20:46:00Z",
+        }
+        req.update(overrides)
+        return req
+
+    def test_no_in_place_amend_scope_transition_exists(self):
+        self.assertNotIn("amend-scope", leases.TRANSITIONS)
+        self.assertNotIn("expand-scope", leases.TRANSITIONS)
+        self.assertIn("supersede", leases.TRANSITIONS)
+
+    def test_docs_readme_overlap_is_read_only_and_detects_active_reservation(self):
+        fixture = fixtures.WorkStartTest()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        # An unowned workstream cannot claim docs/README.md.
+        with self.assertRaises(start.ScopeOwnershipError):
+            start.inspect(fixture.root, "ui", ("docs/README.md",), None)
+
+        # Declare integration ownership over docs/** in the synthetic fixture repo.
+        fixture.manifest["coordination"]["maxActiveTicketsPerWorkstream"] = 2
+        fixture.manifest["coordination"]["workstreams"]["integration"] = {"ownedPaths": ["docs/**"]}
+        (fixture.root / ".governance/manifest.json").write_text(json.dumps(fixture.manifest))
+        (fixture.root / "docs").mkdir(exist_ok=True)
+        (fixture.root / "docs/README.md").write_text("# Docs\n")
+        fixture.git(fixture.root, "add", ".governance/manifest.json", "docs/README.md")
+        fixture.git(fixture.root, "commit", "-m", "add integration docs ownership")
+
+        free = start.inspect(fixture.root, "integration", ("docs/README.md",), None)
+        jsonschema.validate(free, SCHEMA)
+        self.assertFalse(free["grantsAuthority"])
+        self.assertEqual(free["route"], "NEW_TICKET_CANDIDATE")
+
+        # Active sibling reserving docs/README.md blocks silent concurrent edits.
+        fixture.sibling(1, "integration", paths=["docs/README.md"])
+        blocked = start.inspect(fixture.root, "integration", ("docs/README.md",), None)
+        jsonschema.validate(blocked, SCHEMA)
+        self.assertFalse(blocked["grantsAuthority"])
+        self.assertNotEqual(blocked["route"], "NEW_TICKET_CANDIDATE")
+
+    def test_supersede_rejects_stale_cas_and_missing_or_mismatched_receipt(self):
+        lease = self._synthetic_lease("2" * 64)
+        good_receipt = self._accepted_replacement_receipt()
+
+        stale_rev_receipt, stale_rev_errors = leases.evaluate_transition(
+            lease,
+            self._supersede_request(expectedRevision=1),
+            good_receipt,
+        )
+        self.assertEqual(stale_rev_receipt["outcome"], "rejected")
+        self.assertEqual(stale_rev_errors[0]["code"], "GOV-CHANGE-LEASE-002")
+
+        stale_fence_receipt, stale_fence_errors = leases.evaluate_transition(
+            lease,
+            self._supersede_request(expectedFencingToken=2),
+            good_receipt,
+        )
+        self.assertEqual(stale_fence_receipt["outcome"], "rejected")
+        self.assertEqual(stale_fence_errors[0]["code"], "GOV-CHANGE-LEASE-002")
+
+        missing_receipt, missing_errors = leases.evaluate_transition(
+            lease,
+            self._supersede_request(),
+            None,
+        )
+        self.assertEqual(missing_receipt["outcome"], "rejected")
+        self.assertEqual(missing_errors[0]["code"], "GOV-CHANGE-LEASE-004")
+
+        mismatch_receipt, mismatch_errors = leases.evaluate_transition(
+            lease,
+            self._supersede_request(replacementReceiptRef="receipt://change-lease/other/req-999"),
+            good_receipt,
+        )
+        self.assertEqual(mismatch_receipt["outcome"], "rejected")
+        self.assertEqual(mismatch_errors[0]["code"], "GOV-CHANGE-LEASE-004")
+
+    def test_supersede_accepts_exact_cas_and_terminal_receipt_without_mutating_scope(self):
+        original_scope = "2" * 64
+        lease = self._synthetic_lease(original_scope)
+        receipt, errors = leases.evaluate_transition(
+            lease,
+            self._supersede_request(),
+            self._accepted_replacement_receipt(),
+        )
+        self.assertEqual(errors, [])
+        self.assertEqual(receipt["outcome"], "accepted")
+        self.assertEqual(receipt["phaseAfter"], "cancelled")
+        self.assertEqual(receipt["leaseRevision"], 3)
+        self.assertEqual(receipt["fencingToken"], 4)
+        self.assertEqual(lease["scopeHash"], original_scope)
 
 
 if __name__ == "__main__":

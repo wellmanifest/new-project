@@ -3,14 +3,14 @@
   "schema": "wellmanifest.docs/document/v1",
   "id": "work-registration",
   "kind": "information",
-  "version": 2,
+  "version": 3,
   "title": "Durable project-owned work registration",
   "status": "proposed",
   "owner": "wellmanifest/new-project",
   "created": "2026-09-13",
-  "updated": "2026-09-13",
-  "review_after": "2026-10-13",
-  "source_revision": "e9981f2c4067f68037116e3662f5ad2e51467fed",
+  "updated": "2026-12-31",
+  "review_after": "2027-01-31",
+  "source_revision": "f3569ea34d0256e0979a24ac73372849d03c561b",
   "affected_repositories": ["wellmanifest/new-project"],
   "evidence": [
     "https://github.com/wellmanifest/new-project/issues/330",
@@ -259,3 +259,28 @@ An inventory entry may disappear only when the previous snapshot already bound i
 The unchanged v1 schema carries these observations. This checker verifies consistency only: the external controller must still authenticate the terminal receipt, verify ownership, archive and restore evidence, and authorize any actual Git effect. The consistency result never grants deletion authority. Known path/branch migration and inventory-ID replacement need a future explicit evidence protocol; v1 does not silently accept them. Initial snapshots cannot prove an earlier inventory, so the controller must prevent journal reset and verify the complete chain.
 
 Regression coverage includes lost external/canonical orphans, ID substitution, lost blocked work, changed or erased known paths and branches, resolution of unknown observations, cancellation and merge retirement, and terminal history retention. This source repair does not install the registration controller or package it into adopter enforcement.
+
+## Version 3 — reconciling a mandatory documentation index
+
+When an already-allocated `integration` ticket owns a documentation file (for example `docs/ANALYSIS/...`) that requires an additional `docs/README.md` index link (`DOCS_INDEX`), the link path may sit outside the ticket's initial `allowedPaths` and immutable lease `scopeHash`.
+
+### Verified current capability (`f3569ea34d0256e0979a24ac73372849d03c561b`)
+
+- `scripts/change_lease_check.py` exposes `{validate, transition, trace, repository, writer-check}` and exactly 12 transitions (`heartbeat`, `begin-edit`, `begin-validation`, `freeze-publication`, `dispatch-validation`, `approve`, `record-merge`, `close`, `cancel`, `expire`, `release`, `supersede`). **No in-place `amend-scope` / `expand-scope` transition exists**; `scopeHash` and `planHash` stay immutable across every transition.
+- `scripts/work_start_check.py` is read-only (`grantsAuthority: false`) and cannot amend a live intent or lease.
+- `project/new-ticket.sh` allocates new ticket IDs only and does not amend an existing fenced lease.
+
+### Supported reconciliation procedure today
+
+Keep the same `ticketId` and owner (`ownerActor`, `ownerSession`) without editing live leases by hand or allocating a competing ticket for the document body:
+
+1. Run `python3 scripts/work_start_check.py --root . --workstream <stream> --path docs/README.md --ticket <ticket>` to check overlap read-only. If another active ticket reserves `docs/README.md`, serialize the index edit behind that ticket or route `docs/README.md` to a separate owner ticket.
+2. When `docs/README.md` is free and the current owner is authorized to expand scope, record the replacement intent containing the extra `docs/README.md` entry, then issue a `supersede` transition under the exact `leaseId`, `expectedRevision`, `expectedFencingToken`, `expectedPhase`, and matching accepted terminal `replacementReceiptRef` (stale CAS is rejected with `GOV-CHANGE-LEASE-002`; missing or mismatched `replacementReceiptRef` is rejected with `GOV-CHANGE-LEASE-004`).
+3. Bind a fresh lease carrying the recomputed `scopeHash` and `planHash` for the same `ticketId` and owner, preserving the monotonic revision and fencing chain via `previousReceiptRef`.
+
+### Missing capability and owners
+
+- **Contract/schema (`wellmanifest/new-project`):** add a fenced in-place `amend-scope` transition to `governance/change-lease.schema.json` and `scripts/change_lease_check.py` binding `previousScopeHash`, `newScopeHash`, overlap-check digest, and monotonic `leaseRevision` + `fencingToken` increments.
+- **Controller runtime (`subactor/validator-agent` / product controller):** execute CAS-fenced scope amendment, persist the accepted journal receipt, and independently re-observe `docs/README.md` overlap before permitting writes.
+
+Synthetic regression coverage in `tests/work_start_controller_test.py` verifies the absence of an in-place `amend-scope` transition, read-only overlap reporting for `docs/README.md`, rejection of stale CAS (`GOV-CHANGE-LEASE-002`) and missing/mismatched replacement receipts (`GOV-CHANGE-LEASE-004`), and acceptance of `supersede` with exact authority and receipt without mutating `scopeHash`. No live leases, policies, target repositories or permissions are modified.
