@@ -1,0 +1,71 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-603",
+  "summary": "Document where tests of an integration change belong",
+  "workstream": "governance",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P3",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-603/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "docs/GOVERNANCE_ENFORCEMENT.md"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "891088bf9c9ef3ed02672786dff2606d2e792779",
+    "targetBranch": "main",
+    "outcome": "The enforcement guide says where the tests of an integration change belong.",
+    "nonGoals": [
+      "Change the rule or its check"
+    ],
+    "complexity": "XS",
+    "estimatedMinutes": 10,
+    "budgets": {
+      "maxImplementationFiles": 1,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Explain the existing rule next to its definition.",
+      "components": [
+        {
+          "name": "enforcement-guide",
+          "paths": [
+            "docs/GOVERNANCE_ENFORCEMENT.md"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the commit."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "./project/governance-check.sh"
+        ],
+        "evidence": "The guide names the place for existing and new test files of an integration change."
+      }
+    ]
+  }
+}
