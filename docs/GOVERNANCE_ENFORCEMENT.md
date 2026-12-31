@@ -165,6 +165,22 @@ Manifest definiuje nazwane workstreamy i ich `ownedPaths`. Obowiązują:
    ticket workstreamu integracyjnego; ticket zależny wskazuje go przez
    `integrationTicket`, ale to odwołanie nie przenosi własności ścieżek.
 
+Testy zmiany integracyjnej należą do tego samego ticketu integracyjnego i PR-a:
+
+- istniejący plik testów, który jest w `integration.requiredForPaths` albo w
+  `ownedPaths` workstreamu integracyjnego, podaje się w tym samym
+  `new-ticket.sh --path`;
+- gdy pliku testów nie ma w żadnej z tych list, nie dodaje się go do ticketu
+  innego workstreamu tylko po to, by ominąć regułę. Najpierw ticket workstreamu
+  `governance` dopisuje dokładną ścieżkę testu obok ścieżki kodu, a potem
+  ticket integracyjny zmienia oba pliki razem;
+- nowe testy dopisuje się do pliku testów zmienianego modułu, jeśli taki plik
+  już należy do integracji. Nowy plik wymaga wcześniej kroku z `governance`.
+
+Allocator odrzuca ścieżkę integracyjną w innym workstreamie przed rezerwacją
+numeru, a `./project/governance-check.sh` bez `--base` daje przed commitem ten
+sam wynik `GOV-INTEGRATION-001` co chroniona bramka.
+
 Branch/worktree jest izolacją operacyjną, nie zaufanym rozproszonym lockiem.
 `project/new-ticket.sh` przydziela numer z lokalnych oraz już pobranych refów i
 wspólnego high-water marku, więc rutynowa praca nie zależy od dostępności sieci.
