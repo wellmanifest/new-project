@@ -1377,6 +1377,38 @@ def _cleared_terminal_contribution(primary, root, entry, contribution, target, t
     return cleared, ((lease_path, lease_sha), (reg_path, reg_sha))
 
 
+def _settled_merged_branch(primary, root, ref, sha, contribution, target, target_sha):
+    """Whether a branch without a checkout was merged exactly and nobody still writes it.
+
+    Cleanup can remove the worktree and keep the branch. A squash merge of several
+    commits never repeats their intermediate trees, so only the terminal receipt of
+    this exact head shows that the work is on the target.
+    """
+    match = re.fullmatch(r"refs/heads/ticket/([0-9]{3,})-[^/]+", ref)
+    if match is None or not contribution:
+        return False
+    ticket = "ticket-" + match.group(1)
+    leases_dir = primary / ".subactor" / "leases"
+    if any(p.is_symlink() for p in (leases_dir, *leases_dir.parents)):
+        return False
+    try:
+        for path in sorted(leases_dir.glob("*.json")):
+            if not path.name.startswith(ticket + "--"):
+                continue
+            raw, _ = _read_regular_bytes(path, max_bytes=_MAX_LEASE_BYTES)
+            lease = _decode_strict_json(raw)
+            if not isinstance(lease, dict) or lease.get("phase") != "released":
+                return False
+        entry = {"ticket": ticket, "branch": ref, "headSha": sha}
+        evidence = _verified_merged_terminal_receipt(root, entry, target, target_sha)
+        if evidence is None:
+            return False
+        return (_tree_entries_for_paths(root, sha, contribution)
+                == _tree_entries_for_paths(root, evidence[0]["terminalSha"], contribution))
+    except (ObservationError, OSError, subprocess.SubprocessError):
+        return False
+
+
 def dirty_modified(root, paths):
     """Newest modification time of dirty paths: a recency observation, never writer identity."""
     newest = None
@@ -2388,7 +2420,8 @@ def inspect(root, workstream, requested_paths=(), ticket=None, storage=None,
         ahead, behind = map(int, git(root, "rev-list", "--left-right", "--count",
                                     sha + "..." + target_sha).split())
         branches.append({"branch": ref, "headSha": sha, "ahead": ahead, "behind": behind})
-        if ahead and intersects(requested, changes(root, comparison_sha, sha)):
+        contribution = changes(root, comparison_sha, sha) if ahead else []
+        if ahead and intersects(requested, contribution):
             # Only branches WITHOUT a registered checkout reach this path.
             # Require every unique snapshot AFTER divergence (not just HEAD).
             # An intentional new rollback must not match a pre-branch snapshot.
@@ -2398,6 +2431,8 @@ def inspect(root, workstream, requested_paths=(), ticket=None, storage=None,
                 target_trees[ancestor] = commit_trees(root, ancestor + ".." + target_sha, ancestry_path=True)
             if (ancestor != target_sha and
                     commit_trees(root, target_sha + ".." + sha) <= target_trees[ancestor]):
+                continue
+            if _settled_merged_branch(primary, root, ref, sha, contribution, target, target_sha):
                 continue
             blockers.append({"path": None, "branch": ref, "ticket": None,
                              "active": False, "reason": "unassigned-branch-delta"})

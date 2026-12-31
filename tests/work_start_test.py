@@ -1287,6 +1287,54 @@ class WorkStartTest(unittest.TestCase):
         self.assertEqual(blocked_done["route"], "HANDOFF_REQUIRED")
         self.assertEqual([b["reason"] for b in blocked_done["blockers"]], ["pending-delta"])
 
+    def _settled_branch_without_worktree(self):
+        """Two commits, one squash merge, worktree removed, branch kept."""
+        import ticket_activity
+        peer = self.sibling(paths=["api/**"])
+        for content in ("first try\n", "delivered via squash\n"):
+            (peer / "api/a.txt").write_text(content)
+            self.git(peer, "add", ".")
+            self.git(peer, "commit", "-m", "ticket-001 step")
+        head = self.git(peer, "rev-parse", "HEAD")
+        self.git(self.root, "merge", "--squash", "ticket/001-fixture")
+        self.git(self.root, "commit", "-m", "ticket-001: squashed delivery (#203)")
+        terminal = self.git(self.root, "rev-parse", "HEAD")
+        lease_path = self._write_lease(self._released_lease_doc(head_sha=head))
+        self.git(self.root, "worktree", "remove", str(peer))
+        receipt = {"receiptRef": "receipt:test/merged-001", "ticket": "ticket-001", "outcome": "merged",
+                   "headSha": head, "terminalSha": terminal, "targetBranch": "main",
+                   "occurredAt": "2026-12-31T20:45:10Z"}
+        return lease_path, lambda: ticket_activity.record(self.root, receipt)
+
+    def test_settled_squash_merge_without_worktree_does_not_block(self):
+        lease_path, record = self._settled_branch_without_worktree()
+        released = lease_path.read_text()
+        blocked = self.report(paths=["api/a.txt"])
+        self.assertEqual([b["reason"] for b in blocked["blockers"]], ["unassigned-branch-delta"])
+
+        record()
+        self.assertEqual(self.report(paths=["api/a.txt"])["route"], "NEW_TICKET_CANDIDATE")
+        # Later work on the same file does not bring the merged branch back.
+        (self.root / "api/a.txt").write_text("next delivery\n")
+        self.git(self.root, "commit", "-am", "next delivery")
+        refs = self.git(self.root, "show-ref")
+        self.assertEqual(self.report(paths=["api/a.txt"])["blockers"], [])
+        self.assertEqual(self.git(self.root, "show-ref"), refs)
+
+        for content in (released.replace('"released"', '"claimed"'), "not json"):
+            with self.subTest(lease=content[:8]):
+                lease_path.write_text(content)
+                self.assertEqual(self.report(paths=["api/a.txt"])["route"], "RECONCILE")
+
+    def test_commit_after_the_settled_head_still_blocks(self):
+        _, record = self._settled_branch_without_worktree()
+        record()
+        self.git(self.root, "switch", "ticket/001-fixture")
+        (self.root / "api/a.txt").write_text("not merged\n")
+        self.git(self.root, "commit", "-am", "ticket-001 later work")
+        self.git(self.root, "switch", "main")
+        self.assertEqual(self.report(paths=["api/a.txt"])["route"], "RECONCILE")
+
     def test_terminal_receipt_exemption_rejects_unreleased_or_mismatched_lease(self):
         _, branch_head, _, lease_path, _ = self._squash_merged_released_peer(status="IN_PROGRESS")
         valid_lease = json.loads(lease_path.read_text())

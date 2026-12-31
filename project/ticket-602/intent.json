@@ -1,0 +1,82 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-602",
+  "summary": "Accept a settled squash merge without its worktree",
+  "workstream": "governance",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-602/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "scripts/work_start_check.py",
+    "tests/work_start_test.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "9614cf69018fc712883954b57b03c4c5eae79580",
+    "targetBranch": "main",
+    "outcome": "A merged ticket whose worktree is gone no longer blocks new tickets because its local branch remains.",
+    "nonGoals": [
+      "Delete or move branches",
+      "Accept a merge without a terminal receipt",
+      "Release or adopt a new standard version"
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 25,
+    "budgets": {
+      "maxImplementationFiles": 2,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Use the verified terminal receipt of the exact branch head, as for branches with a worktree. Any unreleased or unreadable lease of the ticket keeps the block.",
+      "components": [
+        {
+          "name": "work-start",
+          "paths": [
+            "scripts/work_start_check.py",
+            "tests/work_start_test.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the commit."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python3 tests/work_start_test.py"
+        ],
+        "evidence": "A two-commit branch, merged by squash and settled, does not block, also after later work on the same file."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "python3 tests/work_start_test.py"
+        ],
+        "evidence": "The block stays without a receipt, with a claimed or unreadable lease, and with a later commit."
+      }
+    ]
+  }
+}
