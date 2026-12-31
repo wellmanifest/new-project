@@ -31,6 +31,16 @@ FIELDS = {'schema', 'requestId', 'worktreeId', 'ownerActor', 'ownerSession', 'ow
 MAX_BYTES = 1024 * 1024
 IDENTITY_FAILURES = frozenset({'invalid_canonical_lease', 'current_owner_mismatch',
                                'lease_scope_mismatch', 'repository_identity_mismatch'})
+# What an owner can act on when a settlement is refused. Static labels only.
+SETTLEMENT_FAILURES = frozenset({
+    'matching_lease_not_found', 'matching_merged_receipt_required', 'ambiguous_terminal_receipts',
+    'phase_requires_existing_controller_reconciliation', 'terminal_delivery_unverified',
+    'publication_head_mismatch', 'terminal_head_mismatch', 'terminal_checkout_still_present',
+    'terminal_ref_still_present', 'terminal_checkout_still_registered',
+    'terminal_allocation_base_unverified', 'worktree_has_unpublished_work',
+    'canonical_transition_refused', 'lease_compare_and_swap_lost', 'journal_lease_compare_and_swap_lost',
+})
+CLI_FAILURES = IDENTITY_FAILURES | SETTLEMENT_FAILURES
 
 
 def require(condition, message):
@@ -578,7 +588,7 @@ def main(argv=None):
         # These labels are static controller predicates, never exception text
         # from a path, Git process, JSON input or private owner identifier.
         reason = exc.args[0] if (type(exc) is PermissionError and len(exc.args) == 1
-                                and type(exc.args[0]) is str and exc.args[0] in IDENTITY_FAILURES) else None
+                                and type(exc.args[0]) is str and exc.args[0] in CLI_FAILURES) else None
         detail = f' reason={reason};' if reason else ''
         print(f'GOV-CHANGE-LEASE-002: terminal owner release refused;{detail} preserve evidence and reconcile the exact owner, CAS, receipt and controller.', file=sys.stderr)
         return 2
