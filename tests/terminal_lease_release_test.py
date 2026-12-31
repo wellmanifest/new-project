@@ -600,6 +600,15 @@ class ControllerVerifiedSettlement(unittest.TestCase):
         self.assertEqual(reasons['ticket-126'], 'worktree_has_unpublished_work')
         self.assertEqual(reasons['ticket-127'], 'ambiguous_terminal_receipts')
 
+        reasons['ticket-999'] = 'matching_lease_not_found'
+        for ticket in ('ticket-124', 'ticket-125', 'ticket-126', 'ticket-127', 'ticket-999'):
+            with self.subTest(ticket=ticket):
+                stderr = io.StringIO()
+                with redirect_stderr(stderr):
+                    code = release.main(['--root', str(self.root), '--settle-verified', '--ticket', ticket])
+                self.assertEqual(code, 2)
+                self.assertIn('reason=' + reasons[ticket] + ';', stderr.getvalue())
+
         with self.assertRaises(PermissionError):
             release.settle_verified_leases(self.root, ticket='ticket-124', apply=True)
         with self.assertRaises(PermissionError):
