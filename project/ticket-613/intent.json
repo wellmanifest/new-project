@@ -1,0 +1,103 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-613",
+  "summary": "Reconcile retained first adoption output after an exact merge (PLF-44613)",
+  "workstream": "governance",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-613/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "scripts/bootstrap_primary_reconciliation.py",
+    "tests/bootstrap_primary_reconciliation_test.py",
+    "docs/STANDARD_UPGRADE.md",
+    "VERSION",
+    "CHANGELOG.md",
+    "governance/manifest.default.json",
+    "governance/manifest.hub.json",
+    "packages/wellman/pyproject.toml"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "1cfc1d1a33d2e2f0ef630da78ef1fac57afd1ff6",
+    "targetBranch": "main",
+    "outcome": "An adopter with an already merged first governance ticket can reconcile the retained installer files without discarding local work.",
+    "nonGoals": [
+      "No live adopter mutation or automatic authority from a plan, receipt or model.",
+      "No change to the allocator, publication policy, merge criteria or scope rules."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 29,
+    "budgets": {
+      "maxImplementationFiles": 8,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 1,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Bind the retained installer receipt and exact merged tree to an immutable plan. Check it again within a separate owner-controlled operation and preserve recoverable state across interruption.",
+      "components": [
+        {
+          "name": "governance",
+          "paths": [
+            "scripts/bootstrap_primary_reconciliation.py",
+            "tests/bootstrap_primary_reconciliation_test.py",
+            "docs/STANDARD_UPGRADE.md",
+            "VERSION",
+            "CHANGELOG.md",
+            "governance/manifest.default.json",
+            "governance/manifest.hub.json",
+            "packages/wellman/pyproject.toml"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [
+        "Read-only bootstrap reconciliation plan and an owner-controller handoff."
+      ],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the controller and documentation through a reviewed change. An accepted merge stays in history."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python3 -B tests/bootstrap_primary_reconciliation_test.py"
+        ],
+        "evidence": "Identify only the retained installer output of the exact published adoption, including original base, ticket, lease, repository, merge, modes and hashes."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "python3 -B tests/bootstrap_primary_reconciliation_test.py"
+        ],
+        "evidence": "Let the owner controller apply its independently admitted operation to that plan only. Refuse drift and preserve existing branches, worktrees, local edits and installed bytes."
+      },
+      {
+        "criterion": "AC-03",
+        "commands": [
+          "python3 -B tests/bootstrap_primary_reconciliation_test.py",
+          "./project/governance-check.sh"
+        ],
+        "evidence": "Verify isolated handoff, replay, refusals, recovery, work admission, overlap and version checks. Submit for independent review."
+      }
+    ]
+  }
+}
