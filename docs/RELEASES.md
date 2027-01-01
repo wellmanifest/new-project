@@ -6,6 +6,12 @@ Branch `main`, skrócony SHA ani lokalny worktree nie są produkcyjnym
 
 ## Warunki publikacji
 
+Jeżeli zmiana standardu podnosi wersję, autor umieszcza `VERSION`, oba
+manifesty, wersję pakietu i wpis w `CHANGELOG.md` w tym samym zadaniu, commicie i PR
+co zmianę kodu, testów lub dokumentacji. Niezależny przegląd obejmuje całość.
+Zasady [P-CORE-027](../POLICY.md) i [C-PUBLISH-007](../CONTRIBUTING.md)
+wykluczają osobne zadanie, gałąź, commit lub PR wyłącznie dla numeru wersji.
+
 Wydanie można opublikować wyłącznie, gdy:
 
 - drzewo zawiera oczekiwany numer w `VERSION`;
@@ -49,9 +55,14 @@ Opcja `--ticket` należy do podkomendy `goal push`, dlatego występuje po słowi
 `push`; rootowa opcja `-a` nadal włącza pełny workflow. Zmianę wiążą z jednym
 ticketem również governance intent, nazwa brancha i PR wskazujący current HEAD.
 
-Po trusted merge, ponownym teście czystego merge SHA i sprawdzeniu, że docelowa
-wersja lub tag jeszcze nie istnieją, osobny ticket wydania wybiera dokładnie
-jeden skutek:
+Po scaleniu sprawdź akceptację ostatniego commitu PR i zgodność scalonej
+treści z zatwierdzoną zmianą. Na czystej gałęzi `main` powtórz testy dokładnie
+na commicie scalenia. Jeśli `origin/main` się przesunął, testy nie przeszły
+albo wersja lub tag już istnieje, zatrzymaj publikację.
+
+W ramach tego samego zadania wybierz jeden tryb dopuszczony przez `goal.yaml`.
+Dla standardu `wellmanifest/new-project` jest to `direct-main`. Przykład
+`publish-only` dotyczy repozytoriów ze skonfigurowanym rejestrem pakietów.
 
 ```bash
 # Tylko skonfigurowany registry, bez Git push/tag/PR:

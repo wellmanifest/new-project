@@ -1,0 +1,101 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-608",
+  "summary": "Keep the standard publication guide and regression checks consistent with the material delivery policy (PLF-44536)",
+  "workstream": "governance",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-608/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "docs/RELEASES.md",
+    "tests/rule-enforcement.test.sh",
+    "VERSION",
+    "CHANGELOG.md",
+    "governance/manifest.default.json",
+    "governance/manifest.hub.json",
+    "packages/wellman/pyproject.toml"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "a4033c2773c3f80863c4484d7bcc1b4815ff3d44",
+    "targetBranch": "main",
+    "outcome": "Ujednolicić instrukcję wydawania standardu z wymaganiami dotyczącymi wspólnego przeglądu zmiany i numeru wersji. Przygotować poprawkę 0.20.191 zawierającą sprawdzony mechanizm zachowania historycznych gałęzi.",
+    "nonGoals": [
+      "No new adoption or bulk upgrade of consumers",
+      "No package registry publication or movement of existing tags",
+      "No changes to approval authority, workflows or protections"
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 25,
+    "budgets": {
+      "maxImplementationFiles": 7,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Test zasad porówna instrukcję z obowiązkiem wspólnego zadania, commitu i PR. Publikacja nastąpi po niezależnej akceptacji i ponownym teście scalonej wersji.",
+      "components": [
+        {
+          "name": "governance",
+          "paths": [
+            "docs/RELEASES.md",
+            "tests/rule-enforcement.test.sh",
+            "VERSION",
+            "CHANGELOG.md",
+            "governance/manifest.default.json",
+            "governance/manifest.hub.json",
+            "packages/wellman/pyproject.toml"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the reviewed change through a separate protected pull request."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "bash tests/rule-enforcement.test.sh"
+        ],
+        "evidence": "Instrukcja wymaga wspólnego zadania, commitu i przeglądu zmiany wraz z wersją. Test wykrywa dawną instrukcję osobnego zadania."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "bash tests/version-parity.test.sh",
+          "./project/governance-check.sh"
+        ],
+        "evidence": "Wersja, oba manifesty, pakiet oraz historia zmian są zgodne."
+      },
+      {
+        "criterion": "AC-03",
+        "commands": [
+          "python3 tests/standard_release_workflow_test.py",
+          "python3 -m pytest -q tests/adoption_release_auth_test.py"
+        ],
+        "evidence": "Kontrola wydania i weryfikacja źródła wymagają właściwego taga i opublikowanego wydania."
+      }
+    ]
+  }
+}

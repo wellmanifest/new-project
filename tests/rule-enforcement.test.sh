@@ -171,6 +171,7 @@ python3 - "$repo_root/CONTRIBUTING.md" "$repo_root/governance/rule-enforcement.j
 import json
 import re
 import sys
+from pathlib import Path
 
 policy_path, mapping_path = sys.argv[1:]
 policy = open(policy_path, encoding="utf-8").read()
@@ -236,6 +237,16 @@ assert "PULL_REQUEST_HEAD" in release and "UNAPPROVED_HEAD" in release
 delivery = rule_body("C-DELIVERY-001")
 assert "VERSION_AND_RELEASE_PROJECTIONS_TO_JOIN_THE_MATERIAL_CHANGESET" in delivery
 assert "SEPARATE_RELEASE_ONLY_TICKET_COMMIT_BRANCH_OR_PULL_REQUEST" in delivery
+
+# A historical release example must never satisfy the current instructions.
+guide = (Path(policy_path).parent / "docs" / "RELEASES.md").read_text(encoding="utf-8")
+active, history, _ = guide.partition("## Historyczna procedura")
+assert history, "mark the historical procedure separately"
+active = " ".join(active.split())
+assert "osobny ticket wydania" not in active.lower(), "release-only ticket in active guide"
+assert "P-CORE-027" in active and "C-PUBLISH-007" in active
+assert "w tym samym zadaniu, commicie i PR" in active
+assert "goal -a --delivery-mode direct-main --force-publish" in active
 
 concurrency = rule_body("C-CONCURRENCY-001")
 for fragment in (
