@@ -4,6 +4,51 @@ set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
+# Compare admission, concrete ownership and collision detection in both orders.
+python3 -B - "$repo_root/scripts" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+import governance_check as governance
+import work_start_check as start
+import worktree_overlap_check as guard
+
+numbered = "scripts/[0-9][0-9]-*"
+for pattern, path, expected in (
+    (numbered, "scripts/12-export.py", True),
+    (numbered, "scripts/ab-export.py", False),
+    (numbered, "others/12-export.py", False),
+    (numbered, "scripts/sub/12-export.py", False),
+    (numbered, "scripts/12-export/sub.py", False),
+    (numbered, "scripts/7-export.py", False),
+    ("src/a?.py", "src/a1.py", True),
+    ("src/a?.py", "src/a12.py", False),
+    ("src/[!x].py", "src/x.py", False),
+    ("src/[!x].py", "src/y.py", True),
+    ("src/**/*.py", "src/a.py", True),
+    ("src/**/*.py", "src/b/a.py", True),
+    ("src/**", "src", True),
+    ("src/*", "src/a/b", False),
+    ("src/**/x?.py", "src/a/b/x1.py", True),
+    ("src/file", "src/file/extra", False),
+):
+    assert governance.matches(path, [pattern]) == expected, (pattern, path)
+    for left, right in ((path, pattern), (pattern, path)):
+        assert guard.globs_may_overlap(left, right) == expected, (left, right)
+        assert start.intersects([left], [right]) == expected, (left, right)
+    assert guard.path_ignored(path, (pattern,)) == expected, (pattern, path)
+
+# A possible collision between two patterns never proves ownership.
+for left, right in ((numbered, "scripts/1?-*.py"), ("src/a*", "src/*b"),
+                    ("src/a?/foo", "src/[ab]*/foo"), ("src/**/a*", "src/**/b*/a*")):
+    assert guard.globs_may_overlap(left, right) and guard.globs_may_overlap(right, left)
+assert not guard.globs_may_overlap(numbered, "other/*")
+assert not guard.path_ignored("scripts/*", (numbered,))
+assert not guard.path_ignored("scripts/*-x", ("scripts/?-x",))
+assert not guard.path_ignored("src/**", ("src/*",))
+assert guard.path_ignored("src/nested/*.py", ("src/**",))
+assert guard.path_ignored(numbered, (numbered,))
+PY
+
 # Work-admission queries own their private non-Git fixtures, alongside the
 # related overlap checks. Keep all queries within the existing stage budget.
 (
