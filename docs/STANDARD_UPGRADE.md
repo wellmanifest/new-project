@@ -63,6 +63,36 @@ detected origin, or its absence, and the deterministic remedy: rerun the
 managed updater at the locked `sourceRevision` with `--upgrade`. The updater
 remains the only writer; do not edit the placeholder by hand.
 
+### Compare the published PR checks before opening the adoption PR
+
+Record the job names and conclusions from a pull request that used the
+same workflow revision. Check the event and the commit SHA. A job called
+`test` can publish separate checks such as `test (3.10)` and `test (3.11)`.
+Inspect the job condition before treating a skipped job as push-only.
+Include the new governance jobs when comparing the target profile.
+
+In the candidate checkout, use a read-only snapshot of the protected
+Validator registry for the target repository. Set `REGISTRY_SNAPSHOT` to
+the path of that snapshot and run
+
+```sh
+python3 .governance/check_required_checks.py --root . \
+  --registry "$REGISTRY_SNAPSHOT" --format json
+```
+
+For `declaration->validator_registry` and `workflow->validator_registry`,
+`missingInRight` lists names absent from the registry. `extraInRight`
+lists names present only on the registry side of that comparison. If both
+pairs disagree in the same way, check the published names again. The
+declaration and workflow parser can agree on a single `test` while the
+platform reports four distinct checks.
+
+Stop the migration on a discrepancy. Route an incorrect projection to the
+installer and an incorrect profile to its independent registry owner.
+Preserve the individual tests while the mismatch is resolved. Repeat the
+comparison after correction and verify the checks on the actual PR head.
+The comparison grants no approval or publication authority.
+
 ### Fresh bootstrap with historical file tickets (0.20.89)
 
 A repository without committed native governance can contain old file tickets.

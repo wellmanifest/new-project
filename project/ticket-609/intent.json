@@ -1,0 +1,104 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-609",
+  "summary": "Resolve static GitHub Actions matrix checks and push-only jobs during adoption (PLF-44555)",
+  "workstream": "governance",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-609/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "scripts/generate_required_checks.py",
+    "scripts/check_required_checks.py",
+    "tests/required_checks_binding_test.py",
+    "docs/STANDARD_UPGRADE.md",
+    "VERSION",
+    "CHANGELOG.md",
+    "governance/manifest.default.json",
+    "governance/manifest.hub.json",
+    "packages/wellman/pyproject.toml"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "f784ce0b34901478f8ff3a8cacff7a66d18a93b3",
+    "targetBranch": "main",
+    "outcome": "Zweryfikować zgodność nazw każdej kontroli PR z profilem Validatora podczas pierwszej instalacji. To pierwsza z dwóch części PLF-44555.",
+    "nonGoals": [
+      "No changes to the generator or the installed profiles in this review",
+      "No version bump, release, migration or weakening of required checks"
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 25,
+    "budgets": {
+      "maxImplementationFiles": 2,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Test wykorzystuje jawne nazwy opublikowanych kontroli jako punkt odniesienia. Obejmuje braki pojedynczych wersji, zbiorczą nazwę test i nadmiarowe zadanie build. Instrukcja opisuje odczyt raportu i bezpieczne przerwanie migracji w razie różnic.",
+      "components": [
+        {
+          "name": "governance",
+          "paths": [
+            "scripts/generate_required_checks.py",
+            "scripts/check_required_checks.py",
+            "tests/required_checks_binding_test.py",
+            "docs/STANDARD_UPGRADE.md",
+            "VERSION",
+            "CHANGELOG.md",
+            "governance/manifest.default.json",
+            "governance/manifest.hub.json",
+            "packages/wellman/pyproject.toml"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the reviewed change through a separate protected pull request."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python3 tests/required_checks_binding_test.py"
+        ],
+        "evidence": "Potwierdzić zgodność czterech wersji i dwóch kontroli zarządzania oraz wykrycie utraty każdego kontekstu."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "python3 tests/required_checks_drift_test.py",
+          "bash tests/required-checks.test.sh"
+        ],
+        "evidence": "Sprawdzić przypadki zbiorczej nazwy i nadmiarowego zadania w obu dostarczanych weryfikatorach. Zachować źródła bez zmian."
+      },
+      {
+        "criterion": "AC-03",
+        "commands": [
+          "python3 packages/wellman/sync_bundled.py --check",
+          "./project/governance-check.sh"
+        ],
+        "evidence": "Udokumentować odczyt raportu i zweryfikować zakres oraz zgodność kopii pakietu."
+      }
+    ]
+  }
+}
