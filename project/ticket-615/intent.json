@@ -1,0 +1,71 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-615",
+  "summary": "Run the retained migration suite in legacy scaffold CI (PLF-44633)",
+  "workstream": "governance",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-615/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "tests/adoption-legacy-scaffold.test.sh"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "1cfc1d1a33d2e2f0ef630da78ef1fac57afd1ff6",
+    "targetBranch": "main",
+    "outcome": "CI discovers and runs the reconciliation suite together with the legacy scaffold tests.",
+    "nonGoals": [
+      "No new required check or changes to workflow privileges, the controller, or its test cases."
+    ],
+    "complexity": "XS",
+    "estimatedMinutes": 10,
+    "budgets": {
+      "maxImplementationFiles": 1,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Register the new test at the existing migration suite entry point. Require a complete pair when either the controller or its suite is present.",
+      "components": [
+        {
+          "name": "governance",
+          "paths": [
+            "tests/adoption-legacy-scaffold.test.sh"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the runner change through independent review and keep the coverage gate active."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "bash tests/adoption-legacy-scaffold.test.sh"
+        ],
+        "evidence": "Three runs: current main passes, the tree combined with #903 runs the suite, and a controller without its tests fails."
+      }
+    ]
+  }
+}
