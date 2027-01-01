@@ -32,6 +32,10 @@ DECISION_FIELDS = frozenset({"pullRequest", "pullRequestState", "decidedBy", "de
 DECIDED_BY_RE = re.compile(r"^[A-Za-z0-9._:\[\]-]{1,100}$")
 DECISION_REF_RE = re.compile(r"^\S{1,500}$")
 DEFAULT_TARGET_BRANCH = "main"
+GITHUB_REPOSITORY_RE = re.compile(
+    r"(?:https://(?:[^/@]+@)?github\.com/|ssh://git@github\.com/|git@github\.com:)(?P<name>[\w.-]+/[\w.-]+?)(?:\.git)?/?"
+)
+TICKET_BRANCH_RE = re.compile(r"(?:[\w.-]+/)*ticket[/-](?P<number>\d{3,})(?!\d)")
 # status-projection stays the conservative default: an absent registry must not
 # be guessed away. git-ancestry is opt-in, for an adopter whose hand-edited
 # statuses have stopped tracking reality.
@@ -1051,6 +1055,41 @@ def record(root: Path, receipt: dict[str, str]) -> Path:
     return path
 
 
+def pull_request_receipt(root: Path, number: int) -> dict[str, str]:
+    """Read the receipt of a merged pull request from GitHub.
+
+    This only spares copying the fields by hand: `record` still verifies the
+    receipt against the policy and the local Git ancestry.
+    """
+    origin = GITHUB_REPOSITORY_RE.fullmatch(_git(root, "remote", "get-url", "origin", check=False).strip())
+    if origin is None:
+        raise ActivityError("the origin remote is not a GitHub repository; use --receipt")
+    repository = origin["name"]
+    fields = "state,headRefName,headRefOid,baseRefName,mergedAt,mergeCommit"
+    try:
+        answer = subprocess.run(
+            ["gh", "pr", "view", str(number), "--repo", repository, "--json", fields],
+            check=True, capture_output=True, text=True, timeout=60,
+        )
+        pull = json.loads(answer.stdout)
+        state, branch, merge = pull["state"], pull["headRefName"], pull["mergeCommit"]
+        receipt = {
+            "receiptRef": f"receipt:github-pr:{repository}:{number}", "outcome": "merged",
+            "headSha": pull["headRefOid"], "targetBranch": pull["baseRefName"], "occurredAt": pull["mergedAt"],
+        }
+    except subprocess.CalledProcessError as error:
+        raise ActivityError(f"GitHub did not return pull request {number}: {error.stderr.strip()[:300]}") from error
+    except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError) as error:
+        raise ActivityError(f"pull request {number} could not be read: {type(error).__name__}") from error
+    if state != "MERGED" or not isinstance(merge, dict):
+        # A closed pull request needs the owner's decision in a prepared receipt.
+        raise ActivityError(f"pull request {number} is {str(state).lower()}, not merged")
+    ticket = TICKET_BRANCH_RE.match(branch)
+    if ticket is None:
+        raise ActivityError(f"branch {branch} of pull request {number} names no ticket")
+    return {**receipt, "ticket": f"ticket-{ticket['number']}", "terminalSha": merge.get("oid", "")}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", type=Path, default=Path.cwd())
@@ -1060,7 +1099,9 @@ def main() -> int:
     resolver.add_argument("--active-status", action="append", required=True)
     sub.add_parser("validate")
     recorder = sub.add_parser("record")
-    recorder.add_argument("--receipt", type=Path, required=True)
+    source = recorder.add_mutually_exclusive_group(required=True)
+    source.add_argument("--receipt", type=Path, help="prepared receipt document")
+    source.add_argument("--pull-request", type=int, metavar="NUMBER", help="read a merged pull request of origin from GitHub")
     args = parser.parse_args()
     try:
         if args.command == "resolve":
@@ -1074,9 +1115,11 @@ def main() -> int:
                 _validate_registry(_load(path), repository_ref(args.root))
             print(json.dumps({"status": "valid", "registry": str(path), "present": path.exists()}))
             return 0
-        receipt = _load(args.receipt)
-        path = record(args.root.resolve(), receipt)
-        print(json.dumps({"status": "recorded", "registry": str(path), "receiptRef": receipt["receiptRef"]}))
+        root = args.root.resolve()
+        receipt = _load(args.receipt) if args.pull_request is None else pull_request_receipt(root, args.pull_request)
+        path = record(root, receipt)
+        print(json.dumps({"status": "recorded", "registry": str(path), "receiptRef": receipt["receiptRef"],
+                          "ticket": receipt["ticket"]}))
         return 0
     except ActivityError as error:
         print(f"{error.code}: {error}", file=sys.stderr)

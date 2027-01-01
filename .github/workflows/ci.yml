@@ -192,6 +192,7 @@ jobs:
           python3 tests/wellman-offline-build.test.py
           python3 tests/intent_delivery_messages_test.py
           python3 tests/ticket_activity_linked_policy_test.py
+          python3 tests/ticket_activity_pull_request_test.py
           python3 tests/ticket_index_merge_test.py
           python3 tests/remediation_plan_safety_test.py
           python3 tests/branch_hygiene_template_test.py

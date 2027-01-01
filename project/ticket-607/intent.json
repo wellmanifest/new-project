@@ -1,0 +1,82 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-607",
+  "summary": "Record the terminal receipt of a merged pull request with one command",
+  "workstream": "governance",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P1",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-607/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "scripts/ticket_activity.py",
+    "packages/wellman/src/wellman/_bundled/ticket_activity.py",
+    "tests/ticket_activity_pull_request_test.py",
+    "error/GOV-TICKET-ACTIVITY.md",
+    ".github/workflows/ci.yml"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "2db2a6844e2a14f1159be48e33a4c4ef3105bee8",
+    "targetBranch": "main",
+    "outcome": "One command records the terminal receipt of a merged pull request from its number.",
+    "nonGoals": [
+      "Record a closed, unmerged pull request.",
+      "Change the verification of a receipt."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 30,
+    "budgets": {
+      "maxImplementationFiles": 5,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 1,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Read the fields with the GitHub client and pass them to the unchanged record function, which still verifies the policy and the Git ancestry.",
+      "components": [
+        {
+          "name": "ticket-activity",
+          "paths": [
+            "scripts/ticket_activity.py",
+            "packages/wellman/src/wellman/_bundled/ticket_activity.py",
+            "tests/ticket_activity_pull_request_test.py",
+            "error/GOV-TICKET-ACTIVITY.md",
+            ".github/workflows/ci.yml"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [
+        "ticket_activity.py record --pull-request NUMBER"
+      ],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the pull request; --receipt is unchanged."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python3 tests/ticket_activity_pull_request_test.py"
+        ],
+        "evidence": "Merged, open, closed and foreign pull requests; the receipt of the real pull request 889 was confirmed."
+      }
+    ]
+  }
+}

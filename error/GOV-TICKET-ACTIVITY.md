@@ -19,7 +19,10 @@ cache za terminalne authority.
 2. Odtwórz rejestr z chronionego źródła receiptów albo przenieś wadliwy cache w
    odzyskiwalne miejsce. Brak opcjonalnego cache bezpiecznie wraca do projekcji
    statusu.
-3. Dodaj receipt przez `ticket_activity.py record --receipt <plik>`; komenda
+3. Dla scalonego PR użyj `ticket_activity.py record --pull-request <numer>`;
+   polecenie odczyta fakty z GitHub i odmówi, gdy PR nie jest scalony albo jego
+   gałąź nie nazywa ticketu. W pozostałych przypadkach dodaj receipt przez
+   `ticket_activity.py record --receipt <plik>`; komenda
    zapisuje atomowo i odrzuca wpis, który nie zgadza się z lokalnym ancestry
    ani z dokładnym dowodem patch-id chronionego rebase lub squash.
 4. Gdy zdarzenie terminalne nie istnieje lub jego typ nie jest jeszcze
