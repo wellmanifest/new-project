@@ -170,6 +170,31 @@ class IdleTakeoverTest(unittest.TestCase):
         self.write_policy(enabled=False, idleMinutes=15, leaseMinutes=120)
         self.assertEqual(self.entry()["state"], "POLICY_DISABLED")
 
+    def write_hub_policy(self, **policy):
+        hub = self.primary / "governance/manifest.hub.json"
+        hub.parent.mkdir(exist_ok=True)
+        hub.write_text(json.dumps({"coordination": {"idleTakeover": policy}}))
+
+    def test_baseline_manifest_without_coordination_does_not_hide_the_hub_policy(self):
+        baseline = self.primary / ".governance/manifest.json"
+        baseline.write_text(json.dumps({"schema": "wellmanifest.manifest/v1"}))
+        self.assertEqual(runtime.manifest_policy(self.primary)["source"], ".governance/manifest.json")
+        self.assertEqual(self.entry()["state"], "POLICY_DISABLED")
+        self.write_hub_policy(enabled=True, idleMinutes=15, leaseMinutes=120)
+        self.assertEqual(runtime.manifest_policy(self.primary)["source"], "governance/manifest.hub.json")
+        self.assertEqual(self.entry()["state"], "IDLE_TAKEOVER_ELIGIBLE")
+        self.write_hub_policy(enabled=False, idleMinutes=15, leaseMinutes=120)
+        self.assertEqual(self.entry()["state"], "POLICY_DISABLED")
+
+    def test_hub_policy_never_overrides_a_declared_coordination(self):
+        self.write_hub_policy(enabled=True, idleMinutes=15, leaseMinutes=120)
+        declared = self.primary / ".governance/manifest.json"
+        for value in ({"coordination": {}}, {"coordination": {"idleTakeover": {"enabled": False, "idleMinutes": 15, "leaseMinutes": 120}}}):
+            with self.subTest(value=value):
+                declared.write_text(json.dumps(value))
+                self.assertEqual(runtime.manifest_policy(self.primary)["source"], ".governance/manifest.json")
+                self.assertEqual(self.entry()["state"], "POLICY_DISABLED")
+
     def test_missing_policy_disables_takeover(self):
         (self.primary / ".governance/manifest.json").write_text(json.dumps({"coordination": {}}))
         self.assertEqual(self.entry()["state"], "POLICY_DISABLED")

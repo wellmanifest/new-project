@@ -133,17 +133,23 @@ def manifest_policy(primary: Path) -> dict[str, Any]:
 
     Validity is decided by the pinned governance_check.idle_takeover_policy_valid,
     the same closed check the manifest gate applies (exact bool, bounded positive
-    integers, lease longer than the idle threshold)."""
+    integers, lease longer than the idle threshold). The first manifest that
+    declares coordination decides. The standard's own repository also carries a
+    baseline manifest without it; that file must not hide the hub policy."""
+    silent = None
     valid = getattr(pinned_module(primary, "governance_check.py"), "idle_takeover_policy_valid", None)
     for relative in POLICY_MANIFESTS:
         manifest = read_json(primary / relative)
         if manifest is None:
             continue
+        if isinstance(manifest, dict) and "coordination" not in manifest:
+            silent = silent or relative
+            continue
         configured = manifest.get("coordination", {}).get("idleTakeover") if isinstance(manifest, dict) else None
         if valid is not None and valid(configured) and configured["enabled"] is True:
             return {key: configured[key] for key in POLICY_FIELDS} | {"source": relative}
         return {"enabled": False, "idleMinutes": None, "leaseMinutes": None, "source": relative}
-    return {"enabled": False, "idleMinutes": None, "leaseMinutes": None, "source": None}
+    return {"enabled": False, "idleMinutes": None, "leaseMinutes": None, "source": silent}
 
 
 def worktrees(primary: Path) -> dict[str, dict[str, str]]:
