@@ -1131,6 +1131,180 @@ class LeaseRaceTests(unittest.TestCase):
 
 
 
+class SettledUpgradeAdmissionTest(AdoptionPlanFixture, unittest.TestCase):
+    """Build two immutable fixture packages on either side of the settlement change."""
+
+    missing_targets = {".cache", ".gitattributes"}
+
+    @classmethod
+    def configure_old_source(cls):
+        # Model the stricter historical checker before the old package is committed
+        # and installed. Never patch an adopter or adjust an installed hash.
+        checker = cls.source / "scripts/work_start_check.py"
+        code = checker.read_text()
+        start = code.index("        if contribution and not entry[")
+        end = code.index("        pending_paths =", start)
+        code = code[:start] + code[end:]
+        start = code.index("            if _settled_merged_branch(")
+        end = code.index("            blockers.append(", start)
+        checker.write_text(code[:start] + code[end:])
+
+    def setUp(self):
+        super().setUp()
+        from work_start_test import WorkStartTest
+        import ticket_activity
+
+        # A previous governance PR legitimately changed its own concurrency limit.
+        # The incoming package must retain it while adding the new seed.
+        fixture = WorkStartTest()
+        fixture.root = self.target
+        self.peer = fixture.sibling(stream="governance", paths=[".governance/manifest.json"])
+        manifest = self.peer / ".governance/manifest.json"
+        doc = json.loads(manifest.read_text())
+        doc["coordination"]["maxActiveTicketsPerWorkstream"] = 4
+        manifest.write_text(json.dumps(doc, indent=2) + "\n")
+        fixture.git(self.peer, "add", ".")
+        fixture.git(self.peer, "commit", "-m", "Adjust concurrency")
+        with (self.peer / "project/ticket-001/README.md").open("a") as notes:
+            notes.write("Reviewed concurrency change.\n")
+        fixture.git(self.peer, "commit", "-am", "Final review")
+        self.tip = fixture.git(self.peer, "rev-parse", "HEAD")
+        fixture.git(self.target, "merge", "--squash", "ticket/001-fixture")
+        fixture.git(self.target, "commit", "-m", "Integrated fixture (#1)")
+        fixture.git(self.target, "update-ref", "refs/remotes/origin/main", "HEAD")
+        self.registry = ticket_activity.record(self.target, {
+            "receiptRef": "receipt:test/merged-001", "ticket": "ticket-001",
+            "outcome": "merged", "headSha": self.tip, "targetBranch": "main",
+            "terminalSha": fixture.git(self.target, "rev-parse", "HEAD"),
+            "occurredAt": "2026-12-20T21:00:00Z",
+        })
+        self.lease = fixture._write_lease(
+            fixture._released_lease_doc(head_sha=self.tip, stream="governance")
+        )
+        self.plan = self.export()
+        self.assertIn(".cache", self.plan["ownershipAdditions"])
+        self.assertIn(".governance/manifest.json", self.plan["allowedPaths"])
+        self.env = self.publication_environment()
+
+    def allocate(self, *args):
+        return self.command(
+            self.target, "bash", str(self.source / "project/new-ticket.sh"),
+            "--title", "Upgrade settled installation", "--agent", "fixture",
+            "--writer-actor", "agent:fixture", "--writer-session", "session-fixture",
+            "--workstream", "governance", "--worktree-slug", "verified-upgrade",
+            "--standard-adoption-plan", str(self.plan_path), *args, env=self.env, check=False,
+        )
+
+    def assert_refused(self, *args):
+        result = self.allocate(*args)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertFalse((self.target / ".git/new-project-ticket-high-water").exists())
+        self.assertEqual(self.command(self.target, "git", "branch", "--list",
+                                      "ticket/*-verified-upgrade").stdout, "")
+
+    def test_exact_upgrade_rechecks_installed_pending_delta_without_removing_peer(self):
+        args = ["--root", ".", "--workstream", "governance", "--storage", "files",
+                "--allocation-check", *("--path=" + p for p in self.plan["allowedPaths"])]
+        before = self.command(self.target, sys.executable, ".governance/work_start_check.py",
+                              *args, check=False)
+        self.assertEqual(before.returncode, 3, before.stderr)
+        self.assertEqual(json.loads(before.stdout)["blockers"][0]["reason"], "pending-delta")
+        evidence = [self.lease, self.registry, self.plan_path, self.target / ".git/index"]
+        original = [p.read_bytes() for p in evidence]
+        result = self.allocate()
+        self.assertEqual(result.returncode, 0, result.stderr[-1800:])
+        allocated = next(json.loads(line) for line in result.stdout.splitlines()
+                         if line.startswith("{") and "ticket-allocation-result" in line)
+        self.assertFalse(allocated["executionAuthorized"])
+        intent = json.loads((Path(allocated["worktreePath"]) / "project" / allocated["ticket"]
+                             / "intent.json").read_text())
+        self.assertEqual(intent["delivery"], self.plan["delivery"])
+        self.assertTrue(set(self.plan["allowedPaths"]) <= set(intent["allowedPaths"]))
+        self.assertEqual([p.read_bytes() for p in evidence], original)
+        self.assertEqual(self.command(self.peer, "git", "rev-parse", "HEAD").stdout.strip(), self.tip)
+        self.assertFalse((self.target / ".cache").exists())
+
+    def test_retained_branch_without_worktree_requires_the_same_settlement(self):
+        self.command(self.target, "git", "worktree", "remove", str(self.peer))
+        result = self.allocate()
+        self.assertEqual(result.returncode, 0, result.stderr[-1800:])
+        self.assertIn("Verified settled history", result.stderr)
+        self.assertEqual(self.command(self.target, "git", "rev-parse",
+                                      "ticket/001-fixture").stdout.strip(), self.tip)
+
+    def test_wrong_canonical_plan_cannot_be_substituted_for_an_external_one(self):
+        correct = self.plan_path.read_bytes()
+        self.plan_path.write_text(json.dumps({"schema": self.plan["schema"]}))
+        self.plan_path = self.case / "other.json"
+        self.plan_path.write_bytes(correct)
+        self.assert_refused()
+
+    def test_unrelated_allocation_cannot_consume_the_upgrade_plan(self):
+        result = self.command(
+            self.target, "bash", str(self.source / "project/new-ticket.sh"),
+            "--title", "Unrelated work", "--agent", "fixture", "--workstream", "governance",
+            "--writer-actor", "agent:fixture", "--writer-session", "session-unrelated",
+            "--path", ".governance/manifest.json", "--worktree-slug", "unrelated",
+            env=self.env, check=False,
+        )
+        self.assertEqual(result.returncode, 3, result.stderr[-900:])
+        self.assertIn("pending-delta", result.stderr)
+        self.assertNotIn("Verified settled history", result.stderr)
+        self.assertFalse((self.target / ".git/new-project-ticket-high-water").exists())
+
+    def test_malformed_or_mixed_blockers_do_not_start_the_second_check(self):
+        blocker = {"active": False, "reason": "pending-delta", "branch": "refs/heads/ticket/001-peer"}
+        prior = {"route": "HANDOFF_REQUIRED", "diagnostic": "GOV-WORK-START-001",
+                 "requestedPaths": self.plan["allowedPaths"], "blockers": [blocker]}
+        for invalid in ({"active": True}, {"branch": 1}, {"reason": []},
+                        {"branch": "refs/heads/main"}, {"reason": "active-worktree"}):
+            report = dict(prior, blockers=[blocker, {**blocker, **invalid}])
+            with self.subTest(invalid=invalid), patch.object(self.adopter.subprocess, "run") as run:
+                with self.assertRaisesRegex(SystemExit, "requires work-start reconciliation"):
+                    self.adopter.reconcile_upgrade_admission(
+                        self.plan, self.plan_path, self.target, json.dumps(report)
+                    )
+                run.assert_not_called()
+
+    def test_changed_evidence_between_the_two_checks_is_not_a_settlement(self):
+        args = ["--root", ".", "--workstream", "governance", "--storage", "files",
+                "--allocation-check", *("--path=" + p for p in self.plan["allowedPaths"])]
+        prior = self.command(self.target, sys.executable, ".governance/work_start_check.py",
+                             *args, check=False)
+        self.assertEqual(prior.returncode, 3)
+        self.command(self.target, "git", "branch", "new-peer")
+        with self.assertRaisesRegex(SystemExit, "evidence changed"):
+            self.adopter.reconcile_upgrade_admission(
+                self.plan, self.plan_path, self.target, prior.stdout
+            )
+
+    def test_dirty_retained_worktree_still_blocks(self):
+        (self.peer / "uncommitted.txt").write_text("reserved")
+        self.assert_refused()
+
+    def test_unreleased_lease_still_blocks(self):
+        self.lease.write_text(json.dumps({**json.loads(self.lease.read_text()), "phase": "editing"}))
+        self.assert_refused()
+
+    def test_missing_receipt_still_blocks(self):
+        self.registry.unlink()
+        self.assert_refused()
+
+    def test_forged_or_incomplete_plan_cannot_enable_recheck(self):
+        self.assert_refused("--path", "README.md")
+        self.plan_path.write_text(json.dumps({"schema": self.plan["schema"]}))
+        self.assert_refused()
+
+    def test_helper_bytes_are_reverified(self):
+        path = self.source / "scripts/work_start_check.py"
+        original = path.read_bytes()
+        try:
+            path.write_bytes(original + b"\n")
+            self.assert_refused()
+        finally:
+            path.write_bytes(original)
+
+
 class NativeStandardAdoptionPlanTest(AdoptionPlanFixture, unittest.TestCase):
     def allocate_plan(self, *arguments):
         return self.command(self.target, "bash", str(self.source / "project/new-ticket.sh"),

@@ -1009,6 +1009,64 @@ def verify_allocation_plan(path: Path, target_root: Path, workstream: str,
     return plan
 
 
+def reconcile_upgrade_admission(plan: dict, path: Path, target: Path, installed: str) -> None:
+    """Recheck only a settled-history disagreement under the allocator lock.
+
+    The caller has just recomputed the entire published plan and verified the
+    incoming helpers and installed managed closure. The canonical plan is an
+    input to the incoming scope check. A marker or an independently supplied
+    report cannot substitute for either live allocation check.
+    """
+    refusal = "upgrade still requires work-start reconciliation"
+    if path != target / ".subactor/receipts/allocation-plan.json":
+        raise SystemExit("export and review the exact allocation plan at "
+                         ".subactor/receipts/allocation-plan.json before retrying settled work")
+    managed = json.loads((target / ".governance/manifest.lock.json").read_bytes())["managedFiles"]
+    if ".governance/work_start_check.py" not in managed:
+        raise SystemExit("the installed work-start checker is outside the verified closure")
+    try:
+        prior = json.loads(installed, object_pairs_hook=_unique_json_pairs)
+    except ValueError as error:
+        raise SystemExit(refusal) from error
+    if (not isinstance(prior, dict)
+            or prior.get("route") not in ("HANDOFF_REQUIRED", "RECONCILE")
+            or prior.get("diagnostic") != "GOV-WORK-START-001"
+            or prior.get("requestedPaths") != plan["allowedPaths"]
+            or not isinstance(prior.get("blockers"), list) or not prior["blockers"]):
+        raise SystemExit(refusal)
+    for blocker in prior["blockers"]:
+        if (not isinstance(blocker, dict) or blocker.get("active") is not False
+                or blocker.get("reason") not in ("pending-delta", "unassigned-branch-delta")
+                or not isinstance(blocker.get("branch"), str)
+                or not re.fullmatch(r"refs/heads/ticket/[0-9]{3,}-[^/]+", blocker["branch"])):
+            raise SystemExit(refusal)
+
+    # Use the same CLI and full path set. Its regular admission logic checks
+    # index and worktree contents, leases, terminal receipts, WIP and known causes.
+    checker = Path(__file__).with_name("work_start_check.py")
+    result = subprocess.run(
+        [sys.executable, "-B", str(checker), "--root", ".", "--workstream", "governance",
+         "--storage", "files", *("--path=" + p for p in plan["allowedPaths"]), "--allocation-check"],
+        cwd=target, stdout=subprocess.PIPE,
+    )
+    if result.returncode:
+        raise SystemExit(refusal)
+    try:
+        current = json.loads(result.stdout, object_pairs_hook=_unique_json_pairs)
+    except ValueError as error:
+        raise SystemExit(refusal) from error
+    if (not isinstance(current, dict) or current.get("route") != "NEW_TICKET_CANDIDATE"
+            or current.get("blockers") != [] or current.get("diagnostic") is not None):
+        raise SystemExit(refusal)
+
+    # Only the decision and its digest may differ. In particular a disappearing
+    # peer or a change to the requested paths must not turn a refusal into a pass.
+    decision = {"route", "blockers", "diagnostic", "observationDigest"}
+    if json_bytes({k: v for k, v in current.items() if k not in decision}) != json_bytes(
+            {k: v for k, v in prior.items() if k not in decision}):
+        raise SystemExit("work-start evidence changed during upgrade admission")
+
+
 def canonical_tag_revision(version: str) -> str:
     """Resolve one annotated canonical tag without trusting local Git refs."""
     tag = f"v{version}"
