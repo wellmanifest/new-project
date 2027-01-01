@@ -116,6 +116,58 @@ class RequiredChecksBindingTest(unittest.TestCase):
                               "--repository", value])
             self.assertEqual(raised.exception.code, 2)
 
+    def test_compare_each_published_context_with_the_protected_profile(self):
+        """Use explicit display names as an independent oracle for matrix jobs."""
+        repository = "owner/product"
+        self.remote(f"https://github.com/{repository}.git")
+        versions = ("3.10", "3.11", "3.12", "3.13")
+        tests = [f"test ({version})" for version in versions]
+        governance = ["governance / enforce", "governance / remote lifecycle"]
+        expected = tests + governance
+        jobs = "".join(
+            f"  py{index}:\n    name: {name}\n    runs-on: ubuntu-latest\n"
+            "    steps:\n      - run: echo ok\n"
+            for index, name in enumerate(tests)
+        )
+        payloads = {
+            adopter.CHECKS_TARGET: SEED,
+            ".github/workflows/ci.yml": ("on: pull_request\njobs:\n" + jobs).encode(),
+            ".github/workflows/new-project-governance.yml": WORKFLOW,
+        }
+        adopter.project_inherited_required_checks(self.root, payloads, repository=repository)
+        for path, body in payloads.items():
+            target = self.root / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(body)
+
+        registry = self.root / "registry.json"
+        cases = [(expected, [], []), (["test", *governance], tests, ["test"]),
+                 ([*expected, "build"], [], ["build"])]
+        cases.extend(([job for job in expected if job != lost], [lost], []) for lost in expected)
+        for directory in ("scripts", "packages/wellman/src/wellman/_bundled"):
+            checker = load("profile_checker", ROOT / directory / "check_required_checks.py")
+            for checks, missing, extra in cases:
+                with self.subTest(directory=directory, missing=missing, extra=extra):
+                    registry.write_text(json.dumps({
+                        "repositories": {repository: {"required_checks": checks}},
+                    }))
+                    output = io.StringIO()
+                    with redirect_stdout(output):
+                        status = checker.main(["--root", str(self.root), "--registry", str(registry),
+                                               "--format", "json"])
+                    report = json.loads(output.getvalue())
+                    self.assertEqual(report["workflowErrors"], [])
+                    self.assertEqual(status, 1 if missing or extra else 0)
+                    self.assertEqual(report["ok"], not (missing or extra))
+                    pairs = {row["pair"] for row in report["drifts"]}
+                    self.assertEqual(pairs, {"declaration->validator_registry",
+                                             "workflow->validator_registry"} if missing or extra else set())
+                    for row in report["drifts"]:
+                        self.assertEqual(row["missingInRight"], missing)
+                        self.assertEqual(row["extraInRight"], extra)
+        for path, body in payloads.items():
+            self.assertEqual((self.root / path).read_bytes(), body)
+
     def test_gate_states_the_deterministic_remedy(self):
         checkers = [load(f"binding_checker_{index}", ROOT / path) for index, path in enumerate((
             "scripts/check_required_checks.py", "packages/wellman/src/wellman/_bundled/check_required_checks.py"))]
