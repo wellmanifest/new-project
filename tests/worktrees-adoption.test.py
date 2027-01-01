@@ -49,6 +49,155 @@ def run(*args: str, cwd: pathlib.Path | None = None) -> str:
     return result.stdout.strip()
 
 
+class PackagingIgnoreTest(unittest.TestCase):
+    python_rules = {b"*.egg-info/", b"*.egg", b"build/", b"dist/"}
+
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location(
+            "adoption_generator", ROOT / "scripts/create_adoption_lock.py")
+        self.generator = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.generator)
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.target = pathlib.Path(temporary.name) / "target"
+        self.target.mkdir()
+        self.ignore = self.target / ".gitignore"
+        self.original = b"\r\n".join([
+            b"# Local choices", b"!build/keep", b"/.worktrees/",
+            b"/.subactor/leases/", b"/.subactor/sessions/", b"/.subactor/recovery/",
+            b"/.subactor/receipts/", b"/.subactor/cache/", b"/.subactor/snapshots/",
+            b"node_modules/",
+        ])
+        self.ignore.write_bytes(self.original)
+
+    def put(self, name, content=""):
+        path = self.target / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+        return path
+
+    def render(self):
+        return self.generator.worktree_ignore_payload(self.target)
+
+    def test_node_workspace_plan_and_install_preserve_target_bytes(self):
+        run("git", "init", "--quiet", str(self.target))
+        run("git", "remote", "add", "origin", "https://github.com/fixture/target.git",
+            cwd=self.target)
+        for name in ("README.md", "VERSION", "CHANGELOG.md", "TODO.md", "project/TICKETS.md"):
+            self.put(name, "Target-owned prerequisite\n")
+        revision = run("git", "rev-parse", "HEAD", cwd=ROOT)
+        manifest = self.put("package.json", json.dumps({
+            "name": "target", "private": True, "workspaces": ["packages/*"],
+            "scripts": {"prepare": "bash ./scripts/install-agent-hosts.sh"},
+            "wellmanifest": {
+                "gate": "project/governance-check.sh", "revision": revision,
+                "standard": run("git", "show", f"{revision}:VERSION", cwd=ROOT),
+            },
+        }))
+        manifest_bytes = manifest.read_bytes()
+        for name in ("api", "ui", "cli", "common"):
+            self.put(f"packages/{name}/package.json", json.dumps({"name": name}))
+        args = [sys.executable, str(ROOT / "scripts/create_adoption_lock.py"),
+                "--target-root", str(self.target), "--source-revision",
+                revision, "--allow-unpublished-for-testing"]
+        plan = subprocess.run([*args, "--check"], capture_output=True, text=True)
+        self.assertEqual(plan.returncode, 1, plan.stderr)
+        self.assertIn("CREATE .governance/manifest.lock.json", plan.stdout.splitlines())
+        self.assertNotIn("UPDATE .gitignore", plan.stdout.splitlines())
+        self.assertFalse((self.target / ".governance").exists())
+        self.assertEqual(self.ignore.read_bytes(), self.original)
+        run(*args)
+        self.assertEqual(self.ignore.read_bytes(), self.original)
+        lock = json.loads((self.target / ".governance/manifest.lock.json").read_bytes())
+        self.assertNotIn(".gitignore", lock["managedFiles"])
+        self.assertEqual(lock["standard"]["publicationStatus"], "unpublished-test")
+        recheck = subprocess.run([*args, "--check"], capture_output=True, text=True)
+        self.assertEqual(recheck.returncode, 0, recheck.stdout + recheck.stderr)
+        self.assertEqual(manifest.read_bytes(), manifest_bytes)
+
+    def test_only_direct_python_metadata_adds_rules(self):
+        self.put("package.json", "{}")
+        for parent in ("", "packages/library/"):
+            for name in ("pyproject.toml", "setup.py", "setup.cfg"):
+                with self.subTest(parent=parent, name=name):
+                    marker = self.put(parent + name)
+                    result = self.render()
+                    self.assertTrue(result.startswith(self.original + b"\n"))
+                    self.assertEqual(set(result.splitlines()) & self.python_rules, self.python_rules)
+                    self.ignore.write_bytes(result)
+                    self.assertEqual(self.render(), result)
+                    marker.unlink()
+                    self.assertEqual(self.render(), result)
+                    self.ignore.write_bytes(self.original)
+
+    def test_empty_and_metadata_free_packages_do_not_mask_missing_operational_rules(self):
+        packages = self.target / "packages"
+        packages.mkdir()
+        self.assertEqual(self.render(), self.original)
+        self.put("packages/README.md")
+        self.put("packages/ui/vendor/setup.py")
+        self.put("packages/ui/pyproject.toml/not-a-marker")
+        self.put("setup.cfg/not-a-marker")
+        self.assertEqual(self.render(), self.original)
+        self.ignore.write_bytes(b"# retain\n*.egg\n")
+        self.put("package.json", "{}")
+        self.put("Cargo.toml")
+        result = self.render()
+        self.assertTrue(result.startswith(b"# retain\n*.egg\n"))
+        self.assertEqual(set(result.splitlines()) & self.python_rules, {b"*.egg"})
+        self.assertTrue({b"node_modules/", b"/target/", b"/.worktrees/",
+                         b"/.subactor/leases/", b"/.subactor/receipts/"}.issubset(result.splitlines()))
+
+    @unittest.skipIf(os.name == "nt", "Creating symlinks may require elevated privileges")
+    def test_python_detection_does_not_follow_foreign_trees_or_markers(self):
+        foreign = self.target.parent / "foreign"
+        (foreign / "pkg").mkdir(parents=True)
+        marker = foreign / "pkg/setup.py"
+        marker.write_bytes(b"untouched")
+        packages = self.target / "packages"
+        packages.symlink_to(foreign, target_is_directory=True)
+        self.assertEqual(self.render(), self.original)
+        packages.unlink()
+        packages.mkdir()
+        (packages / "library").symlink_to(foreign / "pkg", target_is_directory=True)
+        (packages / "loop").symlink_to(packages / "loop", target_is_directory=True)
+        (packages / "other").mkdir()
+        (packages / "other/setup.cfg").symlink_to(marker)
+        (self.target / "pyproject.toml").symlink_to(marker)
+        self.assertEqual(self.render(), self.original)
+        self.assertEqual(marker.read_bytes(), b"untouched")
+        self.put("packages/local/pyproject.toml")
+        self.assertTrue(self.python_rules.issubset(self.render().splitlines()))
+
+    def test_portable_package_walk_requires_regular_metadata(self):
+        self.put("packages/node/package.json", "{}")
+        self.put("packages/node/setup.py/not-a-file")
+        with mock.patch.object(os, "supports_dir_fd", set()):
+            self.assertEqual(self.render(), self.original)
+            self.put("packages/plugin/setup.cfg")
+            self.assertTrue(self.python_rules.issubset(self.render().splitlines()))
+
+    @unittest.skipUnless(os.open in os.supports_dir_fd and os.scandir in os.supports_fd,
+                         "Requires directory descriptors")
+    def test_replaced_packages_directory_cannot_redirect_lookup(self):
+        packages = self.target / "packages"
+        packages.mkdir()
+        foreign = self.target.parent / "foreign"
+        (foreign / "pkg").mkdir(parents=True)
+        (foreign / "pkg/setup.cfg").touch()
+        pin = self.generator._bootstrap_directory
+
+        def replace_before_open(directory):
+            packages.rmdir()
+            packages.symlink_to(foreign, target_is_directory=True)
+            return pin(directory)
+
+        with mock.patch.object(self.generator, "_bootstrap_directory", replace_before_open):
+            with self.assertRaises(OSError):
+                self.render()
+        self.assertEqual(self.ignore.read_bytes(), self.original)
+
+
 class WorktreesAdoptionTest(unittest.TestCase):
     def test_inventory_cli_selects_native_path_style(self):
         checker = load_checker()

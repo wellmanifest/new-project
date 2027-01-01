@@ -1358,6 +1358,46 @@ def lock_content(
     return (json.dumps(lock, indent=2, sort_keys=True) + "\n").encode()
 
 
+def _has_python_packaging(root: Path) -> bool:
+    """Look for real metadata at the root or one package below packages/."""
+    markers = ("pyproject.toml", "setup.py", "setup.cfg")
+
+    def local_mode(path: Path | str, parent: int | None = None) -> int:
+        try:
+            entry = os.stat(path, dir_fd=parent, follow_symlinks=False)
+        except FileNotFoundError:
+            return 0
+        # Windows junctions are directories, but may point outside the workspace.
+        if getattr(entry, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            return 0
+        return entry.st_mode
+
+    def marked(directory: Path) -> bool:
+        return any(stat.S_ISREG(local_mode(directory / name)) for name in markers)
+
+    if marked(root):
+        return True
+    packages = root / "packages"
+    if not stat.S_ISDIR(local_mode(packages)):
+        return False
+    if os.open not in os.supports_dir_fd or os.scandir not in os.supports_fd:
+        return any(stat.S_ISDIR(local_mode(child)) and marked(child)
+                   for child in packages.iterdir())
+
+    # Pin both levels so a concurrent symlink replacement cannot redirect a lookup.
+    with _bootstrap_directory(packages) as parent, os.scandir(parent) as children:
+        for child in children:
+            if not child.is_dir(follow_symlinks=False):
+                continue
+            descriptor = os.open(child.name, _bootstrap_directory_flags(), dir_fd=parent)
+            try:
+                if any(stat.S_ISREG(local_mode(name, descriptor)) for name in markers):
+                    return True
+            finally:
+                os.close(descriptor)
+    return False
+
+
 def worktree_ignore_payload(target_root: Path) -> bytes:
     """Append required root ignores without replacing target-owned rules."""
     target = target_root / ".gitignore"
@@ -1368,13 +1408,7 @@ def worktree_ignore_payload(target_root: Path) -> bytes:
         f"/.subactor/{name}/".encode()
         for name in ("leases", "sessions", "recovery", "receipts", "cache", "snapshots")
     ]
-    has_python = (
-        (target_root / "pyproject.toml").exists()
-        or (target_root / "setup.py").exists()
-        or (target_root / "setup.cfg").exists()
-        or ((target_root / "packages").is_dir() and any((target_root / "packages").iterdir()))
-    )
-    if has_python:
+    if _has_python_packaging(target_root):
         rules.extend([b"*.egg-info/", b"*.egg", b"build/", b"dist/"])
     if (target_root / "package.json").exists():
         rules.append(b"node_modules/")

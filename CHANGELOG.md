@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.20.196] - 2027-01-01
+
+- Preserve the existing ignore file in Node workspaces with complete rules. Add Python build rules only for regular package metadata at the root or in a direct package directory. [ticket-617]
+
 ## [0.20.195] - 2027-01-01
 
 - Reconcile retained scaffold files after a verified first-adoption merge under separate owner authorization. [ticket-613]
