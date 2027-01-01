@@ -160,6 +160,10 @@ class AdoptionPlanFixture:
         return module
 
     @classmethod
+    def configure_old_source(cls):
+        """Optionally customize the historical fixture before its immutable build."""
+
+    @classmethod
     def setUpClass(cls):
         cache = ROOT / ".subactor/cache/adoption-allocation-tests"
         cache.mkdir(parents=True, exist_ok=True)
@@ -172,6 +176,7 @@ class AdoptionPlanFixture:
         for key, value in (("user.name", "Fixture"), ("user.email", "fixture@example.invalid"),
                            ("core.hooksPath", os.devnull), ("core.excludesFile", os.devnull)):
             cls.command(cls.source, "git", "config", key, value)
+        cls.configure_old_source()
         # A genuine older package lacks incoming ownership and two targets.
         p = cls.source / "governance/package-manifest.json"
         package = json.loads(p.read_text())

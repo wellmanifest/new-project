@@ -944,15 +944,19 @@ verify_standard_adoption() {
     echo "GOV-TICKET-ALLOCATION-003: adoption allocation requires the complete immutable source package." >&2
     return 5
   fi
-  python3 -B - "$runtime" "$STANDARD_ADOPTION_PLAN" "$PWD" "$WORKSTREAM" "${SCOPE_ARGUMENTS[@]}" <<'PYADOPTION'
-import importlib.util, json, sys
+  # Descriptor 3 carries the installed checker's report on a settled-history recheck.
+  python3 -B - "$runtime" "$STANDARD_ADOPTION_PLAN" "$PWD" "$WORKSTREAM" "${1:-verify}" "${SCOPE_ARGUMENTS[@]}" 3<&0 <<'PYADOPTION'
+import importlib.util, json, os, sys
 from pathlib import Path
-runtime, plan_path, root, workstream, *scope = sys.argv[1:]
+runtime, plan_path, root, workstream, mode, *scope = sys.argv[1:]
 spec = importlib.util.spec_from_file_location("native_adoption_plan", runtime)
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 plan = module.verify_allocation_plan(Path(plan_path), Path(root), workstream,
     [argument.removeprefix("--path=") for argument in scope] or None)
+if mode == "settled-history":
+    with os.fdopen(3, encoding="utf-8") as installed:
+        module.reconcile_upgrade_admission(plan, Path(plan_path), Path(root), installed.read())
 print(json.dumps({key: plan[key] for key in ("allowedPaths", "delivery", "digest")}))
 PYADOPTION
 }
@@ -1228,10 +1232,18 @@ if git rev-parse --verify HEAD >/dev/null 2>&1; then
   if [[ -n "$BOOTSTRAP_ADOPTION_DIGEST" ]]; then
     bootstrap_arguments+=(--bootstrap-adoption-digest "$BOOTSTRAP_ADOPTION_DIGEST")
   fi
-  if ! start_report="$(python3 "$start_runtime" --root . --workstream "$WORKSTREAM" --storage "$TICKET_STORAGE" "${SCOPE_ARGUMENTS[@]}" "${bootstrap_arguments[@]}" --allocation-check)"; then
-    printf '%s\n' "$start_report" >&2
-    echo "GOV-WORK-START-001: reuse, assist, hand off or serialize existing work before new allocation; preserve all checkouts." >&2
-    exit 3
+  start_status=0
+  start_report="$(python3 "$start_runtime" --root . --workstream "$WORKSTREAM" --storage "$TICKET_STORAGE" "${SCOPE_ARGUMENTS[@]}" "${bootstrap_arguments[@]}" --allocation-check)" || start_status=$?
+  if (( start_status != 0 )); then
+    if [[ "$start_status" == 3 && -n "$STANDARD_ADOPTION_PLAN" && "$start_runtime" == .governance/work_start_check.py ]] \
+        && settled_projection="$(verify_standard_adoption settled-history <<<"$start_report")" \
+        && [[ "$settled_projection" == "$ADOPTION_PROJECTION" ]]; then
+      echo "Verified settled history on the unchanged published upgrade scope." >&2
+    else
+      printf '%s\n' "$start_report" >&2
+      echo "GOV-WORK-START-001: reuse, assist, hand off or serialize existing work before new allocation; preserve all checkouts." >&2
+      exit 3
+    fi
   fi
 fi
 
