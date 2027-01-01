@@ -1,0 +1,81 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-616",
+  "summary": "Read the takeover policy from the hub manifest",
+  "workstream": "governance",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P2",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-616/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "scripts/idle_takeover.py",
+    "tests/idle_takeover_test.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "8a52817249fc80b605a28ddd2f70961201293abd",
+    "targetBranch": "main",
+    "outcome": "The repository of the standard applies its own declared idle takeover policy.",
+    "nonGoals": [
+      "Change the idle time, the lease time or any takeover rule.",
+      "Change the policy of an adopter."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 20,
+    "budgets": {
+      "maxImplementationFiles": 2,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "A manifest without a coordination section does not decide the policy; the next manifest does.",
+      "components": [
+        {
+          "name": "governance",
+          "paths": [
+            "scripts/idle_takeover.py",
+            "tests/idle_takeover_test.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the commit through independent review."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python3 tests/idle_takeover_test.py"
+        ],
+        "evidence": "An idle ticket is eligible when only the hub manifest declares the policy."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "python3 tests/idle_takeover_test.py"
+        ],
+        "evidence": "A declared coordination section, also an empty or disabled one, still decides."
+      }
+    ]
+  }
+}
