@@ -11,6 +11,7 @@ conflictsWith.
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import hashlib
 import importlib.util
 import json
@@ -380,38 +381,81 @@ def path_ignored(relative: str, ignore: tuple[str, ...]) -> bool:
     return False
 
 
-def _glob_to_regex(pattern: str) -> str:
-    return re.escape(pattern).replace(r"\*\*", "\x00").replace(r"\*", "[^/]*").replace("\x00", ".*")
+def _parts(pattern: str) -> list[str]:
+    return pattern.replace("\\", "/").strip("/").split("/")
+
+
+def _literal_prefix(segment: str) -> str:
+    return re.split(r"[*?\[]", segment, maxsplit=1)[0]
+
+
+def _segments_may_overlap(left: str, right: str) -> bool:
+    # The standalone guard is installed without governance_check. Match the
+    # same fnmatchcase dialect, treating uncertain collisions conservatively.
+    a, b = _literal_prefix(left), _literal_prefix(right)
+    if a == left:
+        return fnmatch.fnmatchcase(left, right)
+    if b == right:
+        return fnmatch.fnmatchcase(right, left)
+    return a.startswith(b) or b.startswith(a)
+
+
+def globs_may_overlap(first: str, second: str) -> bool:
+    left, right = _parts(first), _parts(second)
+    pending = [(0, 0)]
+    visited = set()
+    while pending:
+        i, j = pending.pop()
+        if (i, j) in visited:
+            continue
+        visited.add((i, j))
+        if i == len(left) and j == len(right):
+            return True
+        # Only a complete ** segment can consume zero or more directories.
+        if i < len(left) and left[i] == "**":
+            pending.append((i + 1, j))
+            if j < len(right):
+                pending.append((i, j + 1))
+        elif j < len(right) and right[j] == "**":
+            pending.append((i, j + 1))
+            if i < len(left):
+                pending.append((i + 1, j))
+        elif i < len(left) and j < len(right) and _segments_may_overlap(left[i], right[j]):
+            pending.append((i + 1, j + 1))
+    return False
+
+
+def _segment_covers(owner: str, requested: str) -> bool:
+    if requested == owner:
+        return True
+    if requested == "**":
+        return False
+    prefix = _literal_prefix(requested)
+    if prefix == requested:
+        return fnmatch.fnmatchcase(requested, owner)
+    if owner == "*":
+        return True
+    if owner.count("*") != 1 or "?" in owner or "[" in owner:
+        return False
+    start, end = owner.split("*")
+    suffix = re.split(r"[*?\[\]]", requested)[-1]
+    return prefix.startswith(start) and suffix.endswith(end)
 
 
 def _glob_covers(pattern: str, path: str) -> bool:
     if pattern == path:
         return True
-    if re.fullmatch(_glob_to_regex(pattern), path):
-        return True
-    if pattern.endswith("/**"):
-        parent = _glob_to_regex(pattern[:-3])
-        return re.fullmatch(parent, path) is not None or re.fullmatch(parent + r"/.*", path) is not None
-    if pattern.endswith("/*"):
-        parent = _glob_to_regex(pattern[:-2])
-        return re.fullmatch(parent + r"/[^/]+", path) is not None
-    return False
-
-
-def globs_may_overlap(first: str, second: str) -> bool:
-    if first == second:
-        return True
-    if _glob_covers(first, second.rstrip("*").rstrip("/")) or _glob_covers(
-        second, first.rstrip("*").rstrip("/")
-    ):
-        return True
-    first_prefix = first.split("*", 1)[0].rstrip("/")
-    second_prefix = second.split("*", 1)[0].rstrip("/")
-    if not first_prefix or not second_prefix:
-        return True
-    return first_prefix == second_prefix or first_prefix.startswith(
-        second_prefix + "/"
-    ) or second_prefix.startswith(first_prefix + "/")
+    if not any(char in path for char in "*?["):
+        return globs_may_overlap(pattern, path)
+    # A possible collision between two scopes is insufficient to grant
+    # access. Require coverage segment by segment or a recursive owner.
+    owner, requested = _parts(pattern), _parts(path)
+    for index, segment in enumerate(owner):
+        if segment == "**" and index == len(owner) - 1:
+            return True
+        if index >= len(requested) or not _segment_covers(segment, requested[index]):
+            return False
+    return len(owner) == len(requested)
 
 
 def default_branch(path: Path) -> str:

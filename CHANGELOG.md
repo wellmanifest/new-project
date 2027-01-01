@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.20.198] - 2027-01-01
+
+- Match numbered scripts and single-character patterns during ticket allocation. Keep directory boundaries and require proof of coverage before reusing a wildcard scope. [ticket-619]
+
 ## [0.20.197] - 2027-01-01
 
 - Preserve the exact autonomous Planfile scope during ticket allocation. Reject conflicting paths, invalid consent and a mismatched repository before fetching or reserving a ticket. [ticket-618]
