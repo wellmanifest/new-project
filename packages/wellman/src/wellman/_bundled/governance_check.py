@@ -4217,6 +4217,36 @@ def is_published_integration(root: Path, target: str, supplied_base: str | None)
         return False
 
 
+def is_integrated_pr_head(
+    root: Path,
+    target_ref: str,
+    target: str,
+    supplied_base: str | None,
+    accepted_sha: str,
+) -> bool:
+    """A delayed PR job may see its own merge after fetching the remote target."""
+    if not supplied_base or not target_ref.startswith("refs/remotes/origin/"):
+        return False
+    try:
+        if git_output(root, ["branch", "--show-current"]).strip():
+            return False
+        head = git_output(root, ["rev-parse", "--verify", "HEAD^{commit}"]).decode().strip()
+        parents = git_output(root, ["rev-list", "--parents", "--max-count=1", target]).decode().split()
+        if parents != [target, supplied_base, head] or not _is_git_ancestor(root, accepted_sha, head):
+            return False
+
+        # A merge resolution or additional target change has its own tree.
+        trees = git_output(root, ["rev-parse", f"{target}^{{tree}}", f"{head}^{{tree}}"]).split()
+        if len(trees) != 2 or trees[0] != trees[1]:
+            return False
+        if git_output(root, ["status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none"]):
+            return False
+        observed = git_output(root, ["rev-parse", target_ref, "HEAD"]).decode().split()
+        return observed == [target, head]
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        return False
+
+
 def observe_delivery_bases(root, delivery, accepted_sha, intent_path, base, report):
     observed: list[tuple[str, str]] = []
     if base:
@@ -4244,7 +4274,9 @@ def observe_delivery_bases(root, delivery, accepted_sha, intent_path, base, repo
         except (subprocess.CalledProcessError, FileNotFoundError):
             continue
         supplied_base = next((sha for source, sha in observed if source == "suppliedBase"), None)
-        if is_published_integration(root, current_target, supplied_base):
+        if is_published_integration(root, current_target, supplied_base) or is_integrated_pr_head(
+            root, target_ref, current_target, supplied_base, accepted_sha,
+        ):
             # The accepted-to-supplied-base check below still detects changes
             # that landed on the target before this ticket was integrated.
             break

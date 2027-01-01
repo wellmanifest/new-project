@@ -1,0 +1,102 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-611",
+  "summary": "Distinguish a delayed detached PR check from a genuine target overlap after integration (PLF-44562)",
+  "workstream": "governance",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-611/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "scripts/governance_check.py",
+    "packages/wellman/src/wellman/_bundled/governance_check.py",
+    "tests/delivery-post-merge-base.test.py",
+    "VERSION",
+    "CHANGELOG.md",
+    "governance/manifest.default.json",
+    "governance/manifest.hub.json",
+    "packages/wellman/pyproject.toml"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "b29554389ba633e16f59b988178a98a5dcc9c2ff",
+    "targetBranch": "main",
+    "outcome": "Sprawdzić pierwotną bazę zdarzenia PR także po integracji. Wykluczyć własne zmiany z porównania tylko po rozpoznaniu dokładnego scalenia na gałęzi zdalnej.",
+    "nonGoals": [
+      "Changes to workflow rules, approval authority or remote references",
+      "Release publication, service activation and adopter upgrades"
+    ],
+    "complexity": "XS",
+    "estimatedMinutes": 10,
+    "budgets": {
+      "maxImplementationFiles": 30,
+      "maxAffectedComponents": 3,
+      "maxPublicInterfaceChanges": 3,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Compare the explicit event base with the accepted base in all cases. For a detached PR head, require the exact remote merge, ordered parents, identical tree, clean checkout and shared history. Preserve conservative overlap checks on uncertainty.",
+      "components": [
+        {
+          "name": "governance",
+          "paths": [
+            "scripts/governance_check.py",
+            "packages/wellman/src/wellman/_bundled/governance_check.py",
+            "tests/delivery-post-merge-base.test.py",
+            "VERSION",
+            "CHANGELOG.md",
+            "governance/manifest.default.json",
+            "governance/manifest.hub.json",
+            "packages/wellman/pyproject.toml"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the reviewed change through a separate protected pull request."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python3 tests/delivery-post-merge-base.test.py"
+        ],
+        "evidence": "Odtworzyć opóźnioną kontrolę i przypadek wykonany przed scaleniem, używając rzeczywistej historii Git. Sprawdzić oba stany po scaleniu."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "python3 tests/delivery-post-merge-base.test.py",
+          "bash tests/delivery-cycle.test.sh"
+        ],
+        "evidence": "Odrzucić niepełne dowody i zachować wykrywanie rzeczywistego konfliktu oraz błędnej bazy."
+      },
+      {
+        "criterion": "AC-03",
+        "commands": [
+          "bash tests/version-parity.test.sh",
+          "./project/governance-check.sh"
+        ],
+        "evidence": "Sprawdzić zgodność obu kopii weryfikatora, wersji i pakietu oraz uruchomić bramkę projektu."
+      }
+    ]
+  }
+}
