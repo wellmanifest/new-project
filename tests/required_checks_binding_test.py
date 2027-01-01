@@ -168,6 +168,138 @@ class RequiredChecksBindingTest(unittest.TestCase):
         for path, body in payloads.items():
             self.assertEqual((self.root / path).read_bytes(), body)
 
+    def test_bind_each_static_matrix_job_and_exclude_push_only_build(self):
+        ci = """name: CI
+"on": [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ['3.10', '3.11', '3.12', '3.13']  # preserve version text
+    steps:
+    - uses: actions/checkout@v4
+    - name: Set up ${{ matrix.python-version }}
+      if: github.event_name == 'push'
+      run: echo ok
+  build:
+    needs: test
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo ok
+"""
+        source = ".github/workflows/ci.yml"
+        payloads = {adopter.CHECKS_TARGET: SEED, source: ci.encode(),
+                    ".github/workflows/new-project-governance.yml": WORKFLOW}
+        adopter.project_inherited_required_checks(self.root, payloads, repository="owner/product")
+        self.assertEqual(payloads[source], ci.encode())
+        versions = [f"test ({version})" for version in ("3.10", "3.11", "3.12", "3.13")]
+        published = json.loads(payloads[adopter.CHECKS_TARGET])["requiredChecks"]
+        self.assertEqual([job["name"] for job in published if job["workflowFile"] == source], versions)
+        self.assertCountEqual([job["name"] for job in published],
+                              versions + ["governance / enforce", "governance / remote lifecycle"])
+        workflow = self.root / source
+        workflow.parent.mkdir(parents=True)
+        workflow.write_bytes(payloads[source])
+        for directory in ("scripts", "packages/wellman/src/wellman/_bundled"):
+            with self.subTest(directory=directory):
+                checker = load("matrix_checker", ROOT / directory / "check_required_checks.py")
+                self.assertEqual(checker.workflow_job_names(workflow, self.root), versions)
+
+    def test_require_proof_before_dropping_a_push_only_job(self):
+        push = "github.event_name == 'push'"
+        conditions = [
+            (push, False),
+            ("${{ " + push + " }} # release", False),
+            (push + " && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))", False),
+            (push + " || github.event_name == 'pull_request'", True),
+            (push + " && (true) || (github.event_name == 'pull_request')", True),
+            (push + "\n      || github.event_name == 'pull_request'", True),
+            ("${{ " + push + " }} || ${{ true }}", True),
+            ("github.event.action != 'closed'", True),
+            ("always()", True),
+        ]
+        for condition, keep in conditions:
+            with self.subTest(condition=condition):
+                self.assert_contexts("    if: " + condition, ["test"] if keep else [])
+        self.assert_contexts("    steps:\n      - run: echo ok\n        if: " + push, ["test"])
+
+    def assert_contexts(self, fields, expected):
+        path = self.root / ".github/workflows/ci.yml"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        text = "on: pull_request\njobs:\n  test:\n" + fields + "\n"
+        path.write_text(text)
+        generator = load("matrix_generator", ROOT / "scripts/generate_required_checks.py")
+        checker = load("matrix_checker", ROOT / "scripts/check_required_checks.py")
+        for resolver in (lambda: generator.resolved_checks_text(text, {}, []),
+                         lambda: checker.workflow_job_names(path, self.root)):
+            if expected is None:
+                with self.assertRaises(SystemExit):
+                    resolver()
+            else:
+                self.assertEqual(resolver(), expected)
+
+    def test_static_matrix_block_list_and_preserved_display_text(self):
+        self.assert_contexts("    strategy:\n      fail-fast: false\n      matrix:\n"
+                             "        os:\n          - linux\n          - 'windows-2025'",
+                             ["test (linux)", "test (windows-2025)"])
+        self.assert_contexts('    strategy:\n      matrix:\n        python: ["3.10", "3.1",]',
+                             ["test (3.10)", "test (3.1)"])
+
+    def test_matrix_explicit_display_name_must_reference_the_single_axis(self):
+        strategy = "    strategy:\n      matrix:\n        python-version: ['3.10', '3.11']"
+        self.assert_contexts("    name: Python ${{ matrix.python-version }} on Linux\n" + strategy,
+                             ["Python 3.10 on Linux", "Python 3.11 on Linux"])
+        for name in ("unit", "${{ matrix.unknown }}", "${{ matrix.python-version }} ${{ inputs.name }}"):
+            with self.subTest(name=name):
+                self.assert_contexts("    name: " + name + "\n" + strategy, None)
+
+    def test_matrix_maximum_and_flow_mapping_refusal(self):
+        values = [f"os{i}" for i in range(256)]
+        self.assert_contexts("    strategy:\n      matrix:\n        os: [" + ", ".join(values) + "]",
+                             [f"test ({value})" for value in values])
+        self.assert_contexts("      strategy:\n        matrix:\n          os: [linux]", ["test (linux)"])
+        self.assert_contexts("    runs-on: ubuntu-latest\n  build: {strategy: {matrix: {os: [linux]}}}", None)
+        self.assert_contexts("    strategy:\n      matrix:\n        os: [linux]\n"
+                             "  build:\n    name: test (linux)", None)
+
+    def test_ambiguous_matrix_is_never_reduced_to_a_single_check(self):
+        strategy = "    strategy:\n      matrix:\n        "
+        for fields in (
+            "    strategy: {matrix: {os: [linux]}}",
+            "    strategy:\n      matrix: ${{ fromJSON(inputs.axes) }}",
+            "    strategy:\n      matrix: *dynamic",
+            "    'strategy': {matrix: {os: [linux]}}",
+            strategy + "os: []", strategy + "os: ['linux', linux]",
+            strategy + "os: [${{ inputs.os }}]", strategy + "os: [true, false]",
+            strategy + "version: [3.10, 3.11]", strategy + "os: [a, *b]",
+            strategy + "os: [a, b]\n        <<: *data",
+            strategy + "os: [a, b]\n        version: ['3.10']",
+            strategy + "os: [a]\n        os: [b]",
+            strategy + "os: [a]\n        exclude: [{os: a}]",
+            strategy + "include: [a, b]", strategy + "os: [\"foo\"#suffix]", strategy + "os: [a]\n      matrix:\n        os: [b]",
+            strategy + "os: [a]\n    name: ${{ inputs.name }}",
+            strategy + "os: [" + ", ".join(f"os{i}" for i in range(257)) + "]",
+            "    if: github.event_name == 'push'\n    if: always()",
+        ):
+            with self.subTest(fields=fields[:90]):
+                self.assert_contexts(fields, None)
+
+    def test_refused_matrix_preserves_the_existing_declaration(self):
+        self.remote("https://github.com/owner/product.git")
+        generator = load("matrix_generator", ROOT / "scripts/generate_required_checks.py")
+        source = self.root / ".github/workflows/product.yml"
+        source.parent.mkdir(parents=True)
+        source.write_text("on: pull_request\njobs:\n  test:\n    strategy:\n"
+                          "      matrix:\n        os: [a, b]\n        exclude: [{os: b}]\n")
+        target = self.root / adopter.CHECKS_TARGET
+        target.parent.mkdir(parents=True)
+        target.write_bytes(SEED)
+        with self.assertRaises(SystemExit):
+            generator.inspect_declaration(self.root, write=True)
+        self.assertEqual(target.read_bytes(), SEED)
+
     def test_gate_states_the_deterministic_remedy(self):
         checkers = [load(f"binding_checker_{index}", ROOT / path) for index, path in enumerate((
             "scripts/check_required_checks.py", "packages/wellman/src/wellman/_bundled/check_required_checks.py"))]

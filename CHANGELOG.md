@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [0.20.192] - 2027-01-01
+
+- Derive each pull request check for a static, single-axis job matrix. Keep version strings intact and omit jobs with a proven push-only guard. Refuse ambiguous matrices before writing a declaration. [ticket-610]
+- Compare every published check with the Validator registry, including each matrix job (#894). [ticket-609]
+
 ## [0.20.191] - 2027-01-01
 
 - Preserve a released checkout at the current merge tip during first adoption when the reviewed plan proves the exact merge, lease and checkout (#891). [ticket-605]

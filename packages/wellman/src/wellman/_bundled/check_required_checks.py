@@ -157,14 +157,15 @@ def load_source(path: Path) -> dict:
 def workflow_job_names(workflow_path: Path, root: Path | None = None) -> list[str]:
     text = workflow_path.read_text(encoding="utf-8")
     active = '\n'.join(line for line in text.splitlines() if not line.lstrip().startswith('#'))
-    if re.search(r'^    (?:uses:|[\'\"]uses[\'\"]:)|^  [A-Za-z0-9][A-Za-z0-9_-]*:\s*\{.*\buses\b', active, re.M):
-        # Both scripts are managed package members. Direct-job-only fixtures
-        # keep their standalone checker behavior without requiring this import.
+    # The managed generator is the sole resolver for reusable calls, direct
+    # strategies and job conditions. Plain standalone fixtures need no import.
+    if re.search(r'^ +strategy\s*:|^    (?:uses|if|[\'"](?:uses|strategy|if)[\'"])\s*:'
+                 r'|^  [A-Za-z0-9][A-Za-z0-9_-]*:\s*\{.*\b(?:uses|strategy)\b', active, re.M):
         import importlib.util
         generator_path = Path(__file__).resolve().with_name('generate_required_checks.py')
         spec = importlib.util.spec_from_file_location('required_checks_resolver', generator_path)
-        if spec is None or spec.loader is None:
-            raise SystemExit('managed reusable workflow resolver is missing')
+        if not generator_path.is_file() or spec is None or spec.loader is None:
+            raise SystemExit('managed workflow resolver is missing')
         generator = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(generator)
         callers: list[str] = []

@@ -1,0 +1,108 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-610",
+  "summary": "Resolve static GitHub Actions matrix checks and push-only jobs during adoption (PLF-44555)",
+  "workstream": "governance",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-610/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "scripts/generate_required_checks.py",
+    "scripts/check_required_checks.py",
+    "tests/required_checks_binding_test.py",
+    "VERSION",
+    "CHANGELOG.md",
+    "governance/manifest.default.json",
+    "governance/manifest.hub.json",
+    "packages/wellman/pyproject.toml",
+    "packages/wellman/src/wellman/_bundled/generate_required_checks.py",
+    "packages/wellman/src/wellman/_bundled/check_required_checks.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "6f8850942b9260e6bf7e4d17b770a2f60a8d8e8c",
+    "targetBranch": "main",
+    "outcome": "Uzgodnić nazwy wymaganych kontroli PR z nazwami publikowanymi dla stałej macierzy zadań GitHub Actions. Zachować osobne kontrole poszczególnych wersji i pominąć zadanie ograniczone do zdarzenia push.",
+    "nonGoals": [
+      "No new runtime dependencies or workflow execution",
+      "No changes to consumer repositories, tags, live policy, check results or approval authority",
+      "No general YAML interpreter or evaluation of GitHub expressions"
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 25,
+    "budgets": {
+      "maxImplementationFiles": 10,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Generator i weryfikator korzystają ze wspólnej interpretacji bez wykonywania kodu workflow. Wspieramy jawne, ograniczone listy stałych wartości. W razie niejednoznaczności macierzy przerywamy zapis. Obie kopie w pakiecie oraz wersja standardu muszą być zgodne ze źródłem.",
+      "components": [
+        {
+          "name": "governance",
+          "paths": [
+            "scripts/generate_required_checks.py",
+            "scripts/check_required_checks.py",
+            "tests/required_checks_binding_test.py",
+            "VERSION",
+            "CHANGELOG.md",
+            "governance/manifest.default.json",
+            "governance/manifest.hub.json",
+            "packages/wellman/pyproject.toml",
+            "packages/wellman/src/wellman/_bundled/generate_required_checks.py",
+            "packages/wellman/src/wellman/_bundled/check_required_checks.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the reviewed change through a separate protected pull request."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python3 tests/required_checks_binding_test.py",
+          "python3 tests/reusable_checks_test.py"
+        ],
+        "evidence": "Odtworzyć cztery nazwy testów i obie kontrole zarządzania. Wykluczyć wyłącznie dowiedziony przypadek ograniczenia do push."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "bash tests/required-checks.test.sh",
+          "python3 tests/required_checks_drift_test.py"
+        ],
+        "evidence": "Wykryć brak pojedynczego testu i zachować deklarację po odmowie. Zachować działanie zadań zwykłych i wielokrotnego użytku."
+      },
+      {
+        "criterion": "AC-03",
+        "commands": [
+          "bash tests/version-parity.test.sh",
+          "./project/governance-check.sh"
+        ],
+        "evidence": "Zweryfikować spójność wersji, projekcji, plików instalatora i zakresu przed niezależnym przeglądem."
+      }
+    ]
+  }
+}

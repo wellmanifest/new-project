@@ -374,6 +374,118 @@ def pull_request_gating(text: str) -> bool:
     return any(activity != 'closed' for activity in _trigger_sequence(types, children))
 
 
+JOB_PROJECTION = re.compile(r'^(?: +strategy|    (?:if|["\'](?:strategy|if)["\']))\s*:')
+
+
+def _literal_fields(lines: list[str]) -> dict[str, tuple[str, list[str]]]:
+    """Collect just one block mapping. Keep steps and other children opaque."""
+    fields: dict[str, tuple[str, list[str]]] = {}
+    if not lines:
+        return fields
+    indent = len(lines[0]) - len(lines[0].lstrip())
+    key = None
+    for line in lines:
+        depth = len(line) - len(line.lstrip())
+        if depth < indent or '\t' in line[:depth]:
+            raise SystemExit('unsupported workflow job indentation')
+        if depth == indent and not line.lstrip().startswith('- '):
+            field = re.fullmatch(r' *([a-zA-Z_][a-zA-Z0-9_-]*):\s*(.*)', line)
+            if not field or field[1] in fields:
+                raise SystemExit('unsupported or duplicate workflow job field')
+            key = field[1]
+            fields[key] = (field[2], [])
+        elif key is not None:
+            fields[key][1].append(line)
+        else:
+            raise SystemExit('unsupported workflow job mapping')
+    return fields
+
+
+def _push_only(value: str, children: list[str]) -> bool:
+    """Prove a single-line event guard, optionally narrowed by a group of ref tests."""
+    if children:
+        return False
+    if value.startswith('${{') and value.endswith('}}'):
+        value = value[3:-2].strip()
+    match = re.fullmatch(r"github\.event_name\s*==\s*'push'(?:\s*&&\s*\((.*)\))?", value)
+    if not match:
+        return False
+    if match[1] is None:
+        return True
+    # Match the entire disjunction. An OR outside the group can still admit PRs.
+    ref = r"'refs/[a-zA-Z0-9_./-]+'"
+    clause = rf"(?:github\.ref\s*==\s*{ref}|startsWith\(\s*github\.ref\s*,\s*{ref}\s*\))"
+    return all(re.fullmatch(clause, part.strip()) for part in match[1].split('||'))
+
+
+def _matrix_values(value: str, children: list[str]) -> list[str]:
+    """Accept an unambiguous single axis without coercing version strings."""
+    if value.startswith('[') and value.endswith(']') and not children:
+        items = value[1:-1].split(',')
+        if not items[-1].strip():
+            items.pop()
+    elif not value and children:
+        items = []
+        prefix = ' ' * (len(children[0]) - len(children[0].lstrip())) + '- '
+        for line in children:
+            if not line.startswith(prefix):
+                raise SystemExit('unsupported matrix sequence')
+            items.append(line[len(prefix):])
+    else:
+        raise SystemExit('unsupported matrix sequence')
+    if not 1 <= len(items) <= 256:
+        raise SystemExit('expected between 1 and 256 matrix values')
+    values = []
+    for item in items:
+        token = item.strip()
+        if token.startswith(("'", '"')):
+            if token[-1] != token[0] or '#' in token:
+                raise SystemExit('unsupported quoted matrix value')
+            label = scalar(token)
+        elif (re.fullmatch(r'[A-Za-z][A-Za-z0-9_+.-]*', token)
+              and token.lower() not in {'true', 'false', 'yes', 'no', 'on', 'off', 'null'}):
+            label = token
+        else:
+            raise SystemExit('unsupported matrix value; quote numbers and versions')
+        if not re.fullmatch(r'[A-Za-z0-9_+.-]+', label) or label in values:
+            raise SystemExit('unsupported or duplicate matrix value')
+        values.append(label)
+    return values
+
+
+def _direct_names(key: str, lines: list[str]) -> list[str]:
+    if not any(JOB_PROJECTION.match(line) for line in lines):
+        return [key]
+    fields = _literal_fields(lines)
+    if 'if' in fields and _push_only(*fields['if']):
+        return []
+    if 'strategy' not in fields:
+        return [key]
+    value, children = fields['strategy']
+    if value or not children:
+        raise SystemExit('unsupported workflow job strategy')
+    strategy = _literal_fields(children)
+    if set(strategy) - {'matrix', 'fail-fast', 'max-parallel'}:
+        raise SystemExit('unsupported workflow job strategy fields')
+    if 'matrix' not in strategy:
+        return [key]
+    value, children = strategy['matrix']
+    axes = _literal_fields(children)
+    if value or len(axes) != 1 or {'include', 'exclude'} & axes.keys():
+        raise SystemExit('expected a single static matrix axis')
+    axis, sequence = next(iter(axes.items()))
+    values = _matrix_values(*sequence)
+    if 'name' not in fields:
+        return [f'{key} ({value})' for value in values]
+    raw, children = fields['name']
+    name = scalar(raw)
+    placeholder = re.search(r'\$\{\{\s*matrix\.' + re.escape(axis) + r'\s*\}\}', name)
+    if (children or not placeholder or name.count('${{') != 1
+            or name.startswith(('*', '&', '|', '>', '!'))):
+        raise SystemExit('unsupported matrix display name')
+    return [name[:placeholder.start()] + value + name[placeholder.end():] for value in values]
+
+
 def published_checks_text(text: str, callers: list[str]) -> list[str]:
     """Direct display names and unresolved reusable caller display names."""
     if not pull_request_gating(text):
@@ -381,12 +493,17 @@ def published_checks_text(text: str, callers: list[str]) -> list[str]:
     names: list[str] = []
     current: str | None = None
     calls_reusable = False
+    body: list[str] = []
     in_jobs = False
 
     def flush() -> None:
         if current is None:
             return
-        (callers if calls_reusable else names).append(current)
+        if calls_reusable:
+            callers.append(current)
+        else:
+            names.extend(_direct_names(current, body))
+        body.clear()
 
     for line in text.splitlines():
         if TOP_LEVEL_KEY.match(line):
@@ -398,6 +515,8 @@ def published_checks_text(text: str, callers: list[str]) -> list[str]:
             continue
         if not in_jobs:
             continue
+        if re.match(r'^  [A-Za-z0-9][A-Za-z0-9_-]*:\s*\{.*\bstrategy\b', line):
+            raise SystemExit('unsupported inline job strategy')
         job = JOB_LINE.match(line)
         if job:
             flush()
@@ -405,6 +524,8 @@ def published_checks_text(text: str, callers: list[str]) -> list[str]:
             continue
         if current is None:
             continue
+        if line.strip() and not line.lstrip().startswith('#'):
+            body.append(_trigger_line(line))
         display = JOB_NAME_LINE.match(line)
         if display:
             current = scalar(display.group(1))
@@ -412,6 +533,8 @@ def published_checks_text(text: str, callers: list[str]) -> list[str]:
         if REUSABLE_CALL.match(line):
             calls_reusable = True
     flush()
+    if len(set(names)) != len(names):
+        raise SystemExit('duplicate published workflow check names')
     return names
 
 
