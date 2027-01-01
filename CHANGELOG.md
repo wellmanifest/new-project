@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## [0.20.191] - 2027-01-01
+
+- Preserve a released checkout at the current merge tip during first adoption when the reviewed plan proves the exact merge, lease and checkout (#891). [ticket-605]
+- Recheck ticket activity after concurrent Git changes and record a merged pull request by number (#889, #890). [ticket-606, ticket-607]
+- Recognize a settled squash merge after checkout removal and explain refused settlements (#880, #881). [ticket-601, ticket-602]
+- Spread daily governance checks across bound repositories at adoption (#878). [ticket-600]
+- Clarify integration test ownership and documentation scope (#882, #883). [ticket-603, ticket-604]
+- Keep the publication guide and its regression test aligned with the requirement to review the material change and version together. [ticket-608]
+
 ## [0.20.190] - 2026-12-30
 
 - Judge a pull request in the pytest governance gate by the base that GitHub merged into it, not by the older base of the event; files of other pull requests no longer cause `GOV-SCOPE-001` (`#866`). [ticket-598]
