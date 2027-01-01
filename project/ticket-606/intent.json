@@ -1,0 +1,81 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-606",
+  "summary": "Repeat a ticket activity inspection when Git changed during it",
+  "workstream": "governance",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P1",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-606/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "scripts/governance_check.py",
+    "tests/ticket_activity_batch_test.py",
+    "packages/wellman/src/wellman/_bundled/governance_check.py",
+    "tests/governance_activity_performance_test.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "bd2e78e05af477b102d18fa942b4d4e19e87c2d6",
+    "targetBranch": "main",
+    "outcome": "The policy gate repeats a ticket activity inspection up to three times when another worktree changed Git during it.",
+    "nonGoals": [
+      "Accept a result from an invalidated inspection.",
+      "Retry any other activity error."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 30,
+    "budgets": {
+      "maxImplementationFiles": 4,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 1,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Repeat the whole read batch, as worktree_overlap_check.py already does, and keep the findings only of the inspection that revalidated.",
+      "components": [
+        {
+          "name": "governance-gate",
+          "paths": [
+            "scripts/governance_check.py",
+            "packages/wellman/src/wellman/_bundled/governance_check.py",
+            "tests/ticket_activity_batch_test.py",
+            "tests/governance_activity_performance_test.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [
+        "scripts/governance_check.py repeats an inspection invalidated by a Git change"
+      ],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the pull request."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python3 tests/ticket_activity_batch_test.py",
+          "python3 tests/governance_activity_performance_test.py"
+        ],
+        "evidence": "One change passes on the second inspection; permanent change still ends with GOV-TICKET-ACTIVITY-001 after three."
+      }
+    ]
+  }
+}

@@ -95,6 +95,13 @@ POLICY_DSL_LOCK = {
 }
 ACTIVE_DEFAULT = {"IN_PROGRESS"}
 TICKET_ACTIVITY_ERROR = "GOV-TICKET-ACTIVITY-001"
+# Another worktree changed the shared Git state while tickets were inspected.
+# A changed ticket document is not listed: this gate has already read it.
+ACTIVITY_TRANSIENT_ERRORS = frozenset({
+    "Git state changed during activity inspection; retry",
+    "ticket inventory changed during activity inspection; retry",
+})
+ACTIVITY_ATTEMPTS = 3
 EXECUTABLE_SUFFIXES = {
     ".bat", ".c", ".cc", ".cmd", ".cpp", ".go", ".java", ".js", ".jsx",
     ".mjs", ".php", ".ps1", ".py", ".rb", ".rs", ".sh", ".ts", ".tsx",
@@ -2132,14 +2139,24 @@ def active_ticket_records(
     projected = [record for record in records if record.status in active_statuses]
     if not projected:
         return []
-    try:
-        with ActivityReadBatch(root):
-            return _resolve_active_ticket_records(root, config, projected, report)
-    except ActivityError as error:
-        # Inactivity is accepted only after the whole batch revalidates. A
-        # changed input invalidates every terminal result from this inspection.
-        _report_activity_error(root, projected[0], error, report)
-        return projected
+    for attempt in range(ACTIVITY_ATTEMPTS):
+        # An invalidated inspection contributes nothing, not even its findings.
+        observed = None if report is None else Report(root)
+        try:
+            with ActivityReadBatch(root):
+                active = _resolve_active_ticket_records(root, config, projected, observed)
+        except ActivityError as error:
+            # Inactivity is accepted only after the whole batch revalidates. A
+            # changed input invalidates every terminal result from this inspection.
+            if str(error) in ACTIVITY_TRANSIENT_ERRORS and attempt + 1 < ACTIVITY_ATTEMPTS:
+                time.sleep(0.2 * (attempt + 1))
+                continue
+            _report_activity_error(root, projected[0], error, report)
+            return projected
+        if report is not None and observed is not None:
+            report.findings.extend(observed.findings)
+        return active
+    return projected
 
 
 def _report_activity_error(
