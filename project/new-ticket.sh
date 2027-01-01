@@ -14,6 +14,8 @@ SEED_BASELINE_REQUEST=""
 SEED_MODE=false
 FROM_PLANFILE=""
 PLANFILE_SEED_JSON=""
+PLANFILE_REPOSITORY=""
+PLANFILE_HOST=""
 
 if [[ "${NEW_PROJECT_WRITER_ACTOR+set}" == "set" || "${NEW_PROJECT_WRITER_SESSION+set}" == "set" ]]; then
   WRITER_ACTOR="${NEW_PROJECT_WRITER_ACTOR:-}"
@@ -70,6 +72,7 @@ Usage: ./project/new-ticket.sh [options]
       --path PATTERN     Repeatable owned implementation scope; persisted in intent
       --from-planfile ID_OR_FILE
                           Seed title, classification, scope, and acceptance criteria read-only from planfile.ticket/v1 (implies --refresh-remote)
+                          Autonomous seeds require a matching origin. Explicit paths cannot widen their scope.
   -u, --users IDS        Compatibility input only; human files are not created
   -k, --kind KIND        Work kind; default SERVICE
   -p, --priority P       Work priority; default P2
@@ -418,7 +421,7 @@ fi
 if [[ -n "$FROM_PLANFILE" ]]; then
   REFRESH_REMOTE=true
   PLANFILE_ROOT="${PRIMARY_CHECKOUT:-$PWD}"
-  if ! PLANFILE_SEED_JSON="$(python3 -B - "$PLANFILE_ROOT" "$CALLER_CHECKOUT" "$FROM_PLANFILE" <<'PYPLANFILESEED'
+  if ! PLANFILE_SEED_JSON="$(python3 -B - "$PLANFILE_ROOT" "$CALLER_CHECKOUT" "$FROM_PLANFILE" "${SCOPE_ARGUMENTS[@]}" <<'PYPLANFILESEED'
 import json
 from pathlib import Path
 import re
@@ -477,7 +480,16 @@ def parse_document(path: Path, max_bytes: int, label: str):
             import yaml
         except ImportError:
             fail(f"PyYAML is unavailable to read YAML {label}")
-        return yaml.safe_load(raw)
+
+        class UniqueLoader(yaml.SafeLoader):
+            def construct_mapping(self, node, deep=False):
+                self.flatten_mapping(node)
+                return no_dupes(self.construct_pairs(node, deep=deep))
+
+        try:
+            return yaml.load(raw, Loader=UniqueLoader)
+        except (yaml.YAMLError, TypeError, ValueError):
+            fail(f"invalid or ambiguous YAML in {label}")
     try:
         return json.loads(raw, object_pairs_hook=no_dupes)
     except Exception as exc:
@@ -637,26 +649,130 @@ else:
     else:
         kind, origin = "SERVICE", "health"
 
-raw_files = []
-for key in ("files", "allowedPaths"):
-    val = ticket_obj.get(key)
-    if val is not None:
-        if not isinstance(val, list) or any(not isinstance(item, str) for item in val):
-            fail(f"'{key}' must be a list of strings")
-        raw_files.extend(val)
+def seed_paths(raw, label):
+    if not isinstance(raw, list):
+        fail(f"{label} must be a list of strings")
+    result = {}
+    for path in raw:
+        if (not isinstance(path, str) or not path or path != path.strip()
+                or not path.isprintable() or "\\" in path or ":" in path
+                or path.startswith(("/", "!", "~", "**/")) or path in {"*", "**"}
+                or any(part in {"", ".", ".."} for part in path.split("/"))):
+            fail(f"unsafe or non-canonical file path in {label}")
+        result[path] = None
+    return list(result)
 
-validated_files = []
-for raw_path in raw_files:
-    if (
-        not raw_path
-        or "\\" in raw_path
-        or raw_path.startswith(("/", "!"))
-        or ":" in raw_path
-        or any(part in {"", ".", ".."} for part in raw_path.split("/"))
+
+def intake_paths(intake):
+    if not isinstance(intake, dict) or intake.get("schema") not in (
+        "wellmanifest.autonomy/autonomous-ticket-intake/v1",
+        "wellmanifest.autonomy/ticket-intake/v1",
     ):
-        fail(f"unsafe or non-canonical file path '{raw_path}'")
-    if raw_path not in validated_files:
-        validated_files.append(raw_path)
+        fail("invalid autonomous intake")
+    repo = intake.get("repository")
+    if (not isinstance(repo, str) or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo)
+            or any(part in {".", ".."} for part in repo.split("/"))):
+        fail("invalid autonomous repository")
+    scope = intake.get("scope")
+    if isinstance(scope, dict):
+        if scope.keys() - {"allowedPaths", "forbiddenPaths", "components"}:
+            fail("unsupported autonomous scope field")
+        if scope.get("forbiddenPaths", []) != []:
+            fail("cannot project autonomous exclusions into an allow-list")
+        components = scope.get("components", [])
+        if not isinstance(components, list) or not all(isinstance(s, str) and s.strip() for s in components):
+            fail("invalid autonomous scope components")
+        scope = scope.get("allowedPaths")
+    paths = seed_paths(scope, "autonomous scope")
+    if not paths:
+        fail("autonomous scope must contain at least one path")
+    return repo, paths
+
+
+def require_consent(intake):
+    # A seed is a projection. It cannot grant dispatch or revive denied work.
+    consent = intake.get("consent")
+    if (not isinstance(consent, dict) or consent.get("status") != "valid"
+            or not isinstance(consent.get("grantId"), str) or not consent["grantId"].strip()):
+        fail("missing or invalid autonomous consent")
+    if "expiresAt" in consent:
+        from datetime import datetime, timezone
+
+        try:
+            expiry = datetime.fromisoformat(consent["expiresAt"].replace("Z", "+00:00"))
+            if expiry <= datetime.now(timezone.utc):
+                fail("expired autonomous consent")
+        except (AttributeError, TypeError, ValueError):
+            fail("invalid autonomous consent expiry")
+    outputs = ticket_obj.get("outputs")
+    if outputs is not None and not isinstance(outputs, dict):
+        fail("invalid ticket outputs")
+    if outputs and "autonomous_admission" in outputs:
+        admission = outputs["autonomous_admission"]
+        if not isinstance(admission, dict) or admission.get("admitted") is not True:
+            fail("autonomous admission refused")
+
+
+def validate_repository_hints(repo):
+    for label in labels_raw:
+        label = label.strip()
+        if label.lower().startswith("repo:") and label[5:] != repo:
+            fail("autonomous repository conflicts with repository label")
+    sync = ticket_obj.get("sync")
+    if sync is not None and not isinstance(sync, dict):
+        fail("invalid ticket sync")
+    binding = (sync or {}).get("github")
+    if binding is None:
+        integrations = ticket_obj.get("integration") or []
+        if not isinstance(integrations, list):
+            fail("invalid ticket integration")
+        return "github" in integrations
+    if not isinstance(binding, dict) or binding.get("repository", repo) != repo:
+        fail("invalid GitHub repository binding")
+    issues = set()
+    for field, prefix in (("id", ""), ("key", f"{repo}#"), ("url", f"https://github.com/{repo}/issues/")):
+        value = binding.get(field)
+        if value is None:
+            continue
+        if field == "id" and isinstance(value, int):
+            value = str(value)
+        if not isinstance(value, str) or not re.fullmatch(re.escape(prefix) + r"[1-9][0-9]*", value):
+            fail("autonomous repository conflicts with GitHub binding")
+        issues.add(value.removeprefix(prefix))
+    if len(issues) > 1:
+        fail("inconsistent GitHub issue identity")
+    return True
+
+
+def resolve_seed_scope():
+    inputs = ticket_obj.get("inputs")
+    if inputs is not None and not isinstance(inputs, dict):
+        fail("invalid ticket inputs")
+    repo = host = ""
+    paths = []
+    if inputs and "autonomous_intake" in inputs:
+        intake = inputs["autonomous_intake"]
+        repo, paths = intake_paths(intake)
+        require_consent(intake)
+        if validate_repository_hints(repo):
+            host = "github.com"
+        # Explicit paths may repeat the approved scope, never extend it.
+        for arg in sys.argv[4:]:
+            if not arg.startswith("--path=") or arg.removeprefix("--path=") not in paths:
+                fail("explicit path outside autonomous scope")
+    for key in ("files", "allowedPaths"):
+        if key not in ticket_obj or (not repo and ticket_obj[key] is None):
+            continue
+        supplied = seed_paths(ticket_obj[key], key)
+        # Planfile serializes an omitted files list as []. A comma is literal.
+        if supplied and paths and set(supplied) != set(paths):
+            fail("conflicting Planfile path sources")
+        if not paths:
+            paths = supplied
+    return repo, host, paths
+
+
+seed_repository, seed_host, validated_files = resolve_seed_scope()
 
 raw_acs = ticket_obj.get("acceptance_criteria")
 if raw_acs is not None and (not isinstance(raw_acs, list) or any(not isinstance(x, str) for x in raw_acs)):
@@ -705,6 +821,8 @@ print(json.dumps({
     "priority": priority,
     "origin": origin,
     "files": validated_files,
+    "repository": seed_repository,
+    "host": seed_host,
     "acceptanceCriteria": acs,
     "issueUrl": issue_url,
 }, ensure_ascii=True))
@@ -712,7 +830,7 @@ PYPLANFILESEED
   )"; then
     exit 5
   fi
-  IFS=$'\t' read -r seeded_kind seeded_priority seeded_origin <<< "$(python3 -B -c 'import json,sys; d=json.load(sys.stdin); print(d["kind"]+"\t"+d["priority"]+"\t"+d["origin"])' <<< "$PLANFILE_SEED_JSON")"
+  IFS=$'\t' read -r seeded_kind seeded_priority seeded_origin PLANFILE_REPOSITORY PLANFILE_HOST <<< "$(python3 -B -c 'import json,sys; d=json.load(sys.stdin); print(d["kind"]+"\t"+d["priority"]+"\t"+d["origin"]+"\t"+d["repository"]+"\t"+d["host"])' <<< "$PLANFILE_SEED_JSON")"
   if [[ "$TITLE_EXPLICIT" != true ]]; then
     TITLE="$(python3 -B -c 'import json,sys; sys.stdout.write(json.load(sys.stdin)["title"])' <<< "$PLANFILE_SEED_JSON")"
   fi
@@ -920,6 +1038,23 @@ fi
 if [[ -n "$PRIMARY_CHECKOUT" && -z "$ALLOCATION_RUNTIME" ]]; then
   ALLOCATION_RUNTIME="$(allocation_runtime || true)"
 fi
+
+# Compare the declared owner/name with the same canonical configured origin
+# used to bind the lease. Do this before fetching or reserving any identity.
+check_planfile_repository() {
+  [[ -n "$PLANFILE_REPOSITORY" ]] || return 0
+  local configured canonical
+  if [[ -z "$PRIMARY_CHECKOUT" || -z "$ALLOCATION_RUNTIME" ]] ||
+     ! configured="$(git -C "$PRIMARY_CHECKOUT" config --get-all remote.origin.url)" ||
+     ! canonical="$(python3 -B "$ALLOCATION_RUNTIME" repository-ref --url "$configured" 2>/dev/null)" ||
+     [[ "${canonical#*://*/}" != "$PLANFILE_REPOSITORY" ]] ||
+     [[ -n "$PLANFILE_HOST" && "${canonical#*://}" != "$PLANFILE_HOST/$PLANFILE_REPOSITORY" ]]; then
+    echo "GOV-TICKET-ALLOCATION-003: --from-planfile repository does not match the configured origin." >&2
+    exit 5
+  fi
+}
+check_planfile_repository
+
 if [[ "$ALLOCATION_MODE" == "local-single-clone" && ( -n "$ALLOCATION_KEY" || -n "$ALLOCATION_RECEIPT" ) ]]; then
   echo "GOV-TICKET-ALLOCATION-003: registered allocation inputs are forbidden in local-single-clone mode." >&2
   echo "  remediation: remove the inputs or adopt a registered allocator policy." >&2
@@ -1055,6 +1190,8 @@ if [[ "$REFRESH_REMOTE" == true ]] \
     exit 4
   fi
 fi
+
+check_planfile_repository
 
 # Before reserving an ID or contacting the registered allocator, inspect all
 # registered worktrees and local branches, not just this checkout's ticket.

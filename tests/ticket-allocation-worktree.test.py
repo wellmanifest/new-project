@@ -453,6 +453,174 @@ class TicketAllocationWorktreeTest(unittest.TestCase):
         readme = (worktree / "project/ticket-001/README.md").read_text(encoding="utf-8")
         self.assertIn("- [ ] AC-01: First seeded criterion", readme)
 
+    def _planfile_intake(self, paths: list[str]) -> dict:
+        return {
+            "id": "PLF-211",
+            "contract_version": "planfile.ticket/v1",
+            "name": "Use bounded scope",
+            "status": "open",
+            "inputs": {"autonomous_intake": {
+                "schema": "wellmanifest.autonomy/autonomous-ticket-intake/v1",
+                "repository": "Fixture/Example",
+                "route": {"executor": "subactor-coding-agent", "operation": "code_implementation"},
+                "goal": "Retain the exact selected files",
+                "scope": {"allowedPaths": paths},
+                "successCriteria": ["No unintended paths appear in the intent"],
+                "consent": {"status": "valid", "grantId": "fixture-grant"},
+            }},
+        }
+
+    def _seeded_allocation(self, ticket: dict, *args: str) -> subprocess.CompletedProcess[str]:
+        seed = Path(self.temp.name) / "seed.json"
+        original = json.dumps(ticket)
+        seed.write_text(original, encoding="utf-8")
+        result = self.allocate_raw(
+            "--workstream", "application", "--from-planfile", str(seed),
+            "--worktree-slug", "intake", *args,
+        )
+        self.assertEqual(seed.read_text(encoding="utf-8"), original)
+        return result
+
+    def _local_seed_origin(self) -> None:
+        # Keep the canonical configured identity. Git transport is local only.
+        remote = Path(self.temp.name) / "mirror.git"
+        self.git("init", "--bare", "--quiet", "-b", "main", str(remote))
+        url = "git@github.com:Fixture/Example.git"
+        self.git("config", "protocol.allow", "never")
+        self.git("config", "protocol.file.allow", "always")
+        self.git("config", f"url.{remote.as_uri()}.insteadOf", url)
+        self.git("remote", "add", "origin", url)
+        self.git("push", "--quiet", "origin", "main")
+
+    def test_from_planfile_keeps_nested_paths_without_files(self) -> None:
+        self._local_seed_origin()
+        paths = ["src/Case,Example.py", "src/other.py"]
+        result = self._seeded_allocation(self._planfile_intake(paths))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        worktree = self.root / ".worktrees/ticket-001--intake"
+        intent = json.loads((worktree / "project/ticket-001/intent.json").read_text())
+        self.assertCountEqual(
+            intent["allowedPaths"], ["project/ticket-001/**", "TODO.md", "project/TICKETS.md", *paths],
+        )
+        lease = json.loads((self.root / ".subactor/leases/ticket-001--intake.json").read_text())
+        self.assertEqual(lease["repositoryRef"], "Fixture/Example")
+
+    def test_from_planfile_checks_equivalent_sources_against_nested_scope(self) -> None:
+        self._local_seed_origin()
+        paths = ["src/First.py", "src/second.py"]
+        ticket = self._planfile_intake(paths)
+        ticket.update(files=[], allowedPaths=list(reversed(paths)), labels=["repo:Fixture/Example"])
+        ticket["sync"] = {"github": {"key": "Fixture/Example#201"}}
+        ticket["inputs"]["autonomous_intake"]["scope"] = paths
+        result = self._seeded_allocation(ticket, "--path", paths[0])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        intent = self.root / ".worktrees/ticket-001--intake/project/ticket-001/intent.json"
+        self.assertCountEqual(
+            json.loads(intent.read_text())["allowedPaths"],
+            ["project/ticket-001/**", "TODO.md", "project/TICKETS.md", *paths],
+        )
+
+    def _reject_seed(self, ticket: dict, *args: str) -> None:
+        previous = self.git("show-ref").stdout
+        result = self._seeded_allocation(ticket, *args)
+        self.assertEqual(result.returncode, 5, result.stdout + result.stderr)
+        self.assertIn("GOV-TICKET-ALLOCATION-003", result.stderr)
+        self.assertEqual(self.git("show-ref").stdout, previous)
+        self.assertFalse((self.root / ".git/new-project-ticket-high-water").exists())
+        self.assertFalse((self.root / ".git/FETCH_HEAD").exists())
+        self.assertFalse(list(self.root.glob(".worktrees/ticket-*")))
+        self.assertFalse(list(self.root.glob(".subactor/leases/ticket-*")))
+        self.assertFalse(list(self.root.glob("project/ticket-*")))
+
+    def test_from_planfile_refuses_inconsistent_join_before_fetch(self) -> None:
+        # No network or local mirror. A late refusal at fetch must fail this test.
+        self.git("config", "protocol.allow", "never")
+        self.git("remote", "add", "origin", "https://github.com/Fixture/Example.git")
+        paths = ["src/one.py", "src/two.py"]
+        self._reject_seed(dict(self._planfile_intake(paths), files=[",".join(paths)]))
+
+    def test_from_planfile_refuses_conflicting_github_identity_before_fetch(self) -> None:
+        self.git("config", "protocol.allow", "never")
+        self.git("remote", "add", "origin", "https://github.com/Fixture/Example.git")
+        ticket = self._planfile_intake(["src/first.py"])
+        binding = {
+            "repository": "Fixture/Example", "key": "Fixture/Example#201",
+            "url": "https://github.com/Fixture/Example/issues/201", "id": "201",
+        }
+        for conflict in ({"repository": "Other/Example"}, {"id": 202},
+                         {"key": "Fixture/Example#202"}, {"url": "https://github.com/Fixture/Example/issues/202"}):
+            with self.subTest(conflict=conflict):
+                self._reject_seed(dict(ticket, sync={"github": {**binding, **conflict}}))
+        self._reject_seed(dict(ticket, sync="malformed"))
+        self.git("remote", "set-url", "origin", "https://mirror.invalid/Fixture/Example.git")
+        self._reject_seed(dict(ticket, sync={"github": binding}))
+        self._reject_seed(dict(ticket, integration=["github"]))
+
+    def test_from_planfile_refuses_bad_intake_without_side_effects(self) -> None:
+        self.git("config", "protocol.allow", "never")
+        self.git("remote", "add", "origin", "https://github.com/Fixture/Example.git")
+        paths = ["src/Case.py", "src/second.py"]
+        valid = self._planfile_intake(paths)
+        for override in (
+            {"files": ["src/case.py", paths[1]]}, {"files": paths[:1]},
+            {"allowedPaths": paths + ["src/add.py"]}, {"allowedPaths": paths[0]},
+            {"files": None}, {"inputs": {"autonomous_intake": "malformed"}},
+            {"outputs": {"autonomous_admission": {"admitted": False}}},
+            {"inputs": {"autonomous_intake": None}}, {"inputs": "malformed"},
+            {"labels": ["repo:Another/Project"]},
+            {"sync": {"github": {"key": "Other/Example#10"}}},
+            {"sync": {"github": {"url": "https://github.com/Other/Example/issues/3"}}},
+        ):
+            with self.subTest(override=override):
+                self._reject_seed(dict(valid, **override))
+        for field in (
+            {"repository": "Other/Example"}, {"repository": ""}, {"scope": None},
+            {"scope": {}}, {"scope": {"allowedPaths": []}},
+            {"scope": {"allowedPaths": paths, "forbiddenPaths": [paths[0]]}},
+            {"scope": {"allowedPaths": paths, "unknown": []}},
+            {"consent": {"status": "missing"}}, {"consent": {"status": "valid"}},
+            {"consent": {"status": "valid", "grantId": "fixture", "expiresAt": "not-a-date"}},
+            {"consent": {"status": "valid", "grantId": "fixture", "expiresAt": "2000-01-01T00:00:00Z"}},
+            {"scope": {"allowedPaths": paths, "components": "invalid"}},
+        ):
+            with self.subTest(field=field):
+                ticket = self._planfile_intake(paths)
+                ticket["inputs"]["autonomous_intake"].update(field)
+                self._reject_seed(ticket)
+        for path in (None, 42, "", " ", " src/x", "src/../other", "src//x", "/outside",
+                     "C:/file", "src\\file", "src/\nother", "src/\x00x", "**", "**/file"):
+            with self.subTest(path=path):
+                self._reject_seed(self._planfile_intake([path]))
+        self._reject_seed(valid, "--path", "src/not-admitted.py")
+        self.git("remote", "remove", "origin")
+        self._reject_seed(valid)
+
+    def test_from_planfile_rejects_duplicate_nested_keys_in_json_and_yaml(self) -> None:
+        self.git("config", "protocol.allow", "never")
+        self.git("remote", "add", "origin", "git@github.com:Fixture/Example.git")
+        ticket = self._planfile_intake(["src/first.py"])
+        raw = json.dumps(ticket).replace('"allowedPaths":', '"allowedPaths":["src/extra.py"],"allowedPaths":')
+        for suffix in ("json", "yaml"):
+            with self.subTest(suffix=suffix):
+                seed = Path(self.temp.name) / f"ambiguous.{suffix}"
+                seed.write_text(raw, encoding="utf-8")
+                result = self.allocate_raw("--from-planfile", str(seed), "--workstream", "application")
+                self.assertEqual(result.returncode, 5, result.stdout + result.stderr)
+                self.assertIn("GOV-TICKET-ALLOCATION-003", result.stderr)
+                self.assertFalse((self.root / ".git/FETCH_HEAD").exists())
+                self.assertFalse((self.root / ".git/new-project-ticket-high-water").exists())
+
+    def test_from_planfile_preserves_legacy_allowed_paths(self) -> None:
+        ticket = {
+            "id": "PLF-214", "name": "Legacy scope", "status": "open",
+            "contract_version": "planfile.ticket/v1",
+            "allowedPaths": ["src/Literal,File.py"],
+        }
+        result = self._seeded_allocation(ticket)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        intent = self.root / ".worktrees/ticket-001--intake/project/ticket-001/intent.json"
+        self.assertIn("src/Literal,File.py", json.loads(intent.read_text())["allowedPaths"])
+
     def test_from_planfile_refuses_unowned_workstream_scope_before_reservation(self) -> None:
         ticket_file = Path(self.temp.name) / "unowned-scope.json"
         ticket_file.write_text(json.dumps({
@@ -747,6 +915,8 @@ class TicketAllocationWorktreeTest(unittest.TestCase):
             key: value for key, value in os.environ.items()
             if not key.startswith("GIT_") and not key.startswith("NEW_PROJECT_")
         }
+        # Test data may live inside another checkout. This scenario needs a standalone scaffold.
+        clean_env["GIT_CEILING_DIRECTORIES"] = str(scaffold.parent.resolve())
         result = subprocess.run(
             ["bash", "project/new-ticket.sh", "--title", "Scaffold only", "--agent", "codex",
              "--workstream", "application"],
