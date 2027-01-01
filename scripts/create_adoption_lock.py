@@ -2369,7 +2369,7 @@ def bootstrap_preserved_worktrees_plan(target_root: Path, external: Path) -> tup
     }
     if (not isinstance(plan, dict)
             or set(plan) != expected_keys
-            or plan.get("schema") != checker.PRESERVED_NONCANONICAL_PLAN_SCHEMA
+            or plan.get("schema") not in (checker.PRESERVED_NONCANONICAL_PLAN_SCHEMA, checker.PRESERVED_TIP_PLAN_SCHEMA)
             or plan.get("grantsWriterAuthority") is not False
             or plan.get("grantsPublicationAuthority") is not False
             or not isinstance(plan.get("baseSha"), str)
@@ -2386,7 +2386,8 @@ def bootstrap_preserved_worktrees_plan(target_root: Path, external: Path) -> tup
     receipt_block = {
         "schema": plan["schema"],
         "repository": plan["repository"],
-        "planSha256": hashlib.sha256(raw).hexdigest(),
+        "planSha256": (checker.digest(plan) if plan["schema"] == checker.PRESERVED_TIP_PLAN_SCHEMA
+                       else hashlib.sha256(raw).hexdigest()),
         "checkouts": plan["checkouts"],
     }
     try:
@@ -2444,8 +2445,10 @@ def bootstrap_refresh_observation(root: Path, names: set[str]) -> tuple[dict, di
         unchanged_committed_legacy_carriers(root, observation["head"])
     else:
         raise SystemExit("unknown bootstrap kind")
-    observation["historicalRefs"] = bootstrap_historical_refs(root, observation["head"])
     try:
+        observation["historicalRefs"] = bootstrap_historical_refs(
+            root, observation["head"], preserved_noncanonical=receipt.get("preservedNoncanonicalWorktrees"),
+        )
         observation["preservedWorktrees"] = bootstrap_preserved_worktrees(
             root, observation["head"], preserved_noncanonical=receipt.get("preservedNoncanonicalWorktrees"),
         )
@@ -2844,8 +2847,9 @@ def _main(argv: list[str] | None = None, *, _upgrade_ownership: dict | None = No
         )
         for checkout in preserved_noncanonical["checkouts"]:
             evidence = checkout["mergeEvidence"]
+            label = "canonical merge tip" if "terminalTip" in checkout else "noncanonical checkout"
             print(
-                f'PLANNED preserved terminal noncanonical checkout {checkout["worktreePath"]} '
+                f'PLANNED preserved terminal {label} {checkout["worktreePath"]} '
                 f'({checkout["branch"]} @ {checkout["headSha"]}, merged by {evidence["mergedBy"]} '
                 f'via {evidence["mergeCommitSha"]}, authority={evidence["authority"]}); '
                 f'preserved without mutation, no writer or publication authority'

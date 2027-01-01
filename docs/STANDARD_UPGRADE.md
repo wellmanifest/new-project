@@ -335,6 +335,48 @@ worktrees, unmerged commits, active or unclosed leases, moved `HEAD`, canonical
 `ticket/` branch spoofing, and concurrent TOCTOU drift all fail closed. The
 plan and receipt grant neither writer nor publication authority.
 
+### A released canonical checkout at the merge tip
+
+A newly reserved branch can point at the same commit as the primary checkout.
+The ordinary bootstrap and the v1 plan both refuse this ambiguous state.
+Use `new-project.bootstrap-preserved-worktrees-plan/v2` only when the owner has
+verified a retained ticket against its GitHub pull request. Read the actual
+PR number, base and head commits, merger, merge commit and UTC merge time.
+Keep the reviewed source of this evidence outside the target.
+
+Use the same external file, flags and envelope as v1. Exactly one entry must
+have a canonical ticket path, its matching branch and this additional object.
+
+```json
+{
+  "terminalTip": {
+    "baseParentSha": "<first parent of the merge commit>",
+    "pullHeadSha": "<second parent and original PR head>",
+    "releasedLeaseSha256": "<SHA-256 of the exact legacy lease bytes>"
+  }
+}
+```
+
+All other entries follow v1. Use the merge commit for `baseSha`, `headSha`
+and `mergeEvidence.mergeCommitSha`. The current primary branch must match the
+recorded `origin/HEAD` and both must point at this two-parent merge. Its
+subject must match `Merge pull request #<number> from <owner>/ticket/NNN-slug`.
+The GitHub origin, registration, clean checkout digest, parents and merge time
+must agree. Another branch at that tip still blocks allocation.
+
+The file `.subactor/leases/ticket-NNN--slug.json` must contain exactly
+`ticketId`, `phase` set to `released`, `owner` in the form `agent:<id>`,
+`ownerSession`, `worktree` and `createdAt` in UTC with whole seconds and a
+trailing `Z`. Its creation must precede or coincide with the merge. A second
+lease for this ticket, branch or checkout blocks the operation. Keep the
+original file intact. This procedure grants no writer or publication authority.
+
+In v2, `planSha256` binds the complete plan using the work-start JSON digest
+(sorted keys, compact separators, ASCII escapes and original array order).
+The installer also checks the exact input bytes again before writing. Receipt
+refresh and the first reservation recheck the original bindings. If any check
+fails, preserve the checkout and reconcile the evidence with its owner.
+
 ### Refresh after an upgrade before the first allocation (0.20.150)
 
 An ordinary `--upgrade` deliberately leaves the bootstrap ownership receipt

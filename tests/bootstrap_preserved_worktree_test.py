@@ -216,6 +216,125 @@ class PreservedNoncanonicalBootstrapTest(unittest.TestCase):
         result = self.command(self.target, *args, check=False)
         return result, json.loads(result.stdout)
 
+    def _terminal_tip(self):
+        """One regular merged PR whose retained ticket branch advanced to its merge."""
+        ref = 'ticket/025-retain-release'
+        rel = '.worktrees/ticket-025--retain-release'
+        checkout = self.target / rel
+        parent = self.head
+        self.command(self.target, 'git', 'worktree', 'add', '-q', '-b', ref, str(checkout), parent)
+        (checkout / 'VERSION').write_text('0.2.0\n', encoding='utf-8')
+        self.command(checkout, 'git', 'commit', '-qam', 'Release')
+        pull_head = self.command(checkout, 'git', 'rev-parse', 'HEAD').stdout.strip()
+        self.command(self.target, 'git', 'merge', '-q', '--no-ff', ref,
+                     '-m', f'Merge pull request #39 from semcod/{ref}')
+        self.head = self.command(self.target, 'git', 'rev-parse', 'HEAD').stdout.strip()
+        self.command(self.target, 'git', 'update-ref', 'refs/remotes/origin/main', self.head)
+        self.command(self.target, 'git', 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
+        self.command(checkout, 'git', 'merge', '-q', '--ff-only', 'main')
+        lease = self.target / '.subactor/leases' / (checkout.name + '.json')
+        lease.parent.mkdir(parents=True)
+        with (self.target / '.git/info/exclude').open('a', encoding='utf-8') as exclude:
+            exclude.write('\n/.subactor/leases/\n')
+        record = dict(ticketId='ticket-025', phase='released', owner='agent:fixture',
+                      ownerSession='fixture-release', worktree=rel, createdAt='2020-01-01T00:00:00Z')
+        lease.write_text(json.dumps(record) + '\n', encoding='utf-8')
+        merged = self.command(self.target, 'git', 'show', '-s', '--format=%cI', 'HEAD').stdout.strip()
+        self.plan.update(schema='new-project.bootstrap-preserved-worktrees-plan/v2', baseSha=self.head)
+        self.plan['checkouts'].append({
+            'worktreePath': rel, 'branch': 'refs/heads/' + ref, 'headSha': self.head,
+            'dirtyDigest': self.checkout_digest(checkout),
+            'mergeEvidence': dict(pullRequest=39, mergeCommitSha=self.head, mergedAt=merged,
+                                  mergedBy='owner', authority='manual-owner-override'),
+            'terminalTip': dict(baseParentSha=parent, pullHeadSha=pull_head,
+                                releasedLeaseSha256=hashlib.sha256(lease.read_bytes()).hexdigest()),
+        })
+        self.write_plan()
+        return checkout, lease
+
+    def test_terminal_tip_requires_reviewed_evidence_and_preserves_history(self):
+        checkout, lease = self._terminal_tip()
+        before = self.snapshot_tree(checkout), self.snapshot_tree(self.legacy_path), lease.read_bytes()
+        args = ('--bootstrap-preserved-worktree-plan', str(self.plan_path))
+        code, stdout = self.run_adopt(*args, '--check')
+        self.assertEqual(code, 1)
+        self.assertIn('canonical merge tip', stdout)
+        self.assertEqual(self.run_adopt(*args, '--upgrade')[0], 0)
+        checksum = self.checkout_digest(self.target)
+        result, report = self.observation(checksum)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(report['route'], 'NEW_TICKET_CANDIDATE')
+        self.assertFalse(report['grantsAuthority'])
+        # A second local reservation remains ambiguous even at the exact same base.
+        self.command(self.target, 'git', 'branch', 'ticket/026-reservation', self.head)
+        self.assertNotEqual(self.observation(checksum)[0].returncode, 0)
+        self.command(self.target, 'git', 'branch', '-d', 'ticket/026-reservation')
+        alternate = lease.with_name('ticket-025--other.json')
+        alternate.write_text('{"phase":"claimed"}', encoding='utf-8')
+        self.assertNotEqual(self.observation(checksum)[0].returncode, 0)
+        alternate.unlink()
+        lease.write_bytes(before[2] + b' ')
+        self.assertNotEqual(self.observation(checksum)[0].returncode, 0)
+        lease.write_bytes(before[2])
+        receipt = self.target / '.subactor/receipts/bootstrap-adoption.json'
+        original = receipt.read_bytes()
+        changed = json.loads(original)
+        changed['preservedNoncanonicalWorktrees']['checkouts'][-1]['mergeEvidence']['mergedBy'] = 'edited'
+        receipt.write_text(json.dumps(changed), encoding='utf-8')
+        self.assertNotEqual(self.observation(checksum)[0].returncode, 0)
+        receipt.write_bytes(original)
+        allocated = self.command(
+            self.target, 'bash', './project/new-ticket.sh', '--title', 'Adopt governed allocator',
+            '--agent', 'fixture', '--workstream', 'governance', '--path', '.governance/**',
+            '--worktree-slug', 'native-adoption', '--bootstrap-adoption-digest', checksum,
+        )
+        self.assertIn('Successfully allocated ticket-026', allocated.stdout)
+        self.assertEqual(before, (self.snapshot_tree(checkout), self.snapshot_tree(self.legacy_path),
+                                  lease.read_bytes()))
+        self.assertEqual(self.command(checkout, 'git', 'rev-parse', 'HEAD').stdout.strip(), self.head)
+        self.assertEqual(self.command(checkout, 'git', 'symbolic-ref', 'HEAD').stdout.strip(),
+                         'refs/heads/ticket/025-retain-release')
+
+    def test_terminal_tip_rejects_changed_merge_or_unproven_checkout(self):
+        checkout, lease = self._terminal_tip()
+        args = ('--bootstrap-preserved-worktree-plan', str(self.plan_path), '--check')
+
+        def reject(plan):
+            self.write_plan(plan)
+            with self.assertRaises(SystemExit):
+                self.run_adopt(*args)
+
+        entry = self.plan['checkouts'][-1]
+        reject({**self.plan, 'schema': 'new-project.bootstrap-preserved-worktrees-plan/v1'})
+        reject({**self.plan, 'checkouts': self.plan['checkouts'][:1]})
+        for field, value in (
+            ('branch', 'refs/heads/ticket/025-wrong'),
+            ('worktreePath', '.worktrees/../outside'),
+            ('dirtyDigest', 'a' * 64), ('headSha', self.fork_base),
+            ('terminalTip', {**entry['terminalTip'], 'pullHeadSha': self.fork_base}),
+            ('terminalTip', {**entry['terminalTip'], 'baseParentSha': self.fork_base}),
+            ('terminalTip', {**entry['terminalTip'], 'unknown': True}),
+            ('mergeEvidence', {**entry['mergeEvidence'], 'pullRequest': 40}),
+            ('mergeEvidence', {**entry['mergeEvidence'], 'mergeCommitSha': self.fork_base}),
+            ('mergeEvidence', {**entry['mergeEvidence'], 'mergedAt': '2020-12-01T00:00:00Z'}),
+        ):
+            with self.subTest(field=field, value=value):
+                reject({**self.plan, 'checkouts': [self.plan['checkouts'][0], {**entry, field: value}]})
+        self.write_plan()
+        self.command(self.target, 'git', 'update-ref', 'refs/remotes/origin/main', self.fork_base)
+        reject(self.plan)
+        self.command(self.target, 'git', 'update-ref', 'refs/remotes/origin/main', self.head)
+        self.command(checkout, 'git', 'update-index', '--skip-worktree', 'VERSION')
+        reject(self.plan)
+        self.command(checkout, 'git', 'update-index', '--no-skip-worktree', 'VERSION')
+        (checkout / 'uncommitted').write_text('preserve', encoding='utf-8')
+        reject(self.plan)
+        self.assertEqual((checkout / 'uncommitted').read_text(encoding='utf-8'), 'preserve')
+        (checkout / 'uncommitted').unlink()
+        lease.rename(lease.with_suffix('.retained'))
+        reject(self.plan)
+        self.assertFalse(lease.exists())
+
     def test_terminal_squash_merged_noncanonical_check_upgrade_and_allocate(self):
         before_target = self.snapshot_tree(self.target)
         before_legacy = self.snapshot_tree(self.legacy_path)
