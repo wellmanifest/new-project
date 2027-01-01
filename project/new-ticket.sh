@@ -1129,19 +1129,28 @@ refs_highest() {
 # validated ticket-NNN identity recorded there so allocation never reuses a
 # terminal ticket number that governance_check.py resolves as inactive.
 terminal_receipts_highest() {
-  local resolver candidates=()
-  if [[ -n "$STANDARD_ADOPTION_PLAN" && -n "${ALLOCATOR_PACKAGE_ROOT:-}" ]]; then
-    candidates=("$ALLOCATOR_PACKAGE_ROOT/scripts/ticket_activity.py")
+  local resolver candidates=() common default_registry
+  common="${git_common_dir:-$(git rev-parse --path-format=absolute --git-common-dir)}" || return 4
+  default_registry="$common/new-project/terminal-receipts.json"
+  # A newer allocator can run directly against an older adopter. Keep the
+  # reader with its allocator, but resolve policy, refs and receipts at PWD.
+  if [[ -n "${ALLOCATOR_PACKAGE_ROOT:-}" && ( -n "$STANDARD_ADOPTION_PLAN" || ! "$ALLOCATOR_PACKAGE_ROOT" -ef . ) ]]; then
+    candidates=("$ALLOCATOR_PACKAGE_ROOT/scripts/ticket_activity.py" "$ALLOCATOR_PACKAGE_ROOT/.governance/ticket_activity.py")
+  else
+    candidates=(.governance/ticket_activity.py scripts/ticket_activity.py)
   fi
-  candidates+=(.governance/ticket_activity.py scripts/ticket_activity.py)
   for resolver in "${candidates[@]}"; do
     [[ -f "$resolver" && ! -L "$resolver" ]] && break
   done
   if [[ ! -f "$resolver" || -L "$resolver" ]]; then
+    if [[ -e "$default_registry" || -L "$default_registry" || -e .governance/ticket-activity.json || -e governance/ticket-activity.json ]]; then
+      echo "GOV-TICKET-LOCK-002: restore the managed terminal receipt reader before allocating." >&2
+      return 4
+    fi
     printf '0'
     return 0
   fi
-  PYTHONDONTWRITEBYTECODE=1 python3 - "$resolver" <<'PYRECEIPTS'
+  python3 -I -B - "$resolver" "$default_registry" <<'PYRECEIPTS'
 import importlib.util
 import re
 import sys
@@ -1159,6 +1168,10 @@ spec.loader.exec_module(module)
 try:
     policy = module.load_policy(root)
 except module.ActivityPolicyMissing:
+    default_registry = Path(sys.argv[2])
+    if default_registry.exists() or default_registry.is_symlink():
+        print("GOV-TICKET-LOCK-002: terminal receipts require the managed activity policy.", file=sys.stderr)
+        sys.exit(4)
     print("0")
     sys.exit(0)
 except module.ActivityError as error:
@@ -1166,11 +1179,18 @@ except module.ActivityError as error:
     sys.exit(4)
 try:
     path = module.registry_path(root, policy)
-    if not path.exists():
+    try:
+        path.lstat()
+    except FileNotFoundError:
         print("0")
         sys.exit(0)
-    grouped = module._registry_receipts_by_ticket(root, path)
-except module.ActivityError as error:
+    if path.is_symlink() or not path.is_file():
+        raise module.ActivityError("expected a regular terminal receipt registry")
+    reader = getattr(module, "_registry_receipts_by_ticket", None)
+    if not callable(reader):
+        raise module.ActivityError("use a compatible allocator with a terminal receipt reader")
+    grouped = reader(root, path)
+except (module.ActivityError, OSError, UnicodeError) as error:
     print(f"GOV-TICKET-LOCK-002: terminal receipt registry is invalid: {error}", file=sys.stderr)
     sys.exit(4)
 highest = 0

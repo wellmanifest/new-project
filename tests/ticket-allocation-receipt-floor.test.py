@@ -79,10 +79,7 @@ def _init_fixture(base: Path) -> Path:
         },
     }
     (repo / ".governance" / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-    (repo / ".governance" / "ticket-allocation.json").write_text(
-        json.dumps({"schema": "new-project.ticket-allocation/v1", "mode": "local-single-clone"}, indent=2) + "\n",
-        encoding="utf-8",
-    )
+    shutil.copy2(ROOT / "governance/ticket-allocation.json", repo / ".governance")
     (repo / ".governance" / "work-classification.dsl.json").write_text(
         json.dumps(
             {
@@ -115,11 +112,11 @@ def _write_receipt_registry(repo: Path, payload: dict[str, object] | str) -> Pat
     return path
 
 
-def _invoke_allocator(repo: Path) -> subprocess.CompletedProcess[str]:
+def _invoke_allocator(repo: Path, allocator: Path, *, slug: str = "first") -> subprocess.CompletedProcess[str]:
     return _run(
         [
             "bash",
-            str(repo / "project" / "new-ticket.sh"),
+            str(allocator),
             "-t",
             "Clean imports",
             "-a",
@@ -136,12 +133,152 @@ def _invoke_allocator(repo: Path) -> subprocess.CompletedProcess[str]:
             "agent:antigravity",
             "--writer-session",
             "test-session-receipt-floor",
+            "--worktree-slug",
+            slug,
             "--path",
-            "app/service.py",
+            f"app/{slug}.py",
         ],
         repo,
         check=False,
     )
+
+
+def _adopter(base: Path, *, legacy: bool = True) -> Path:
+    """Keep admission and allocation real. Only the installed reader predates the batch API."""
+    repo = _init_fixture(base)
+    governance = repo / ".governance"
+    shutil.copy2(ROOT / "project/readme.sh", repo / "project")
+    shutil.copytree(ROOT / "template/files", repo / "template/files")
+    shutil.copy2(ROOT / "governance/manifest.default.json", governance / "manifest.json")
+    shutil.copy2(ROOT / "governance/work-classification.dsl.json", governance)
+    for name in (
+        "ticket_input.py", "work_start_check.py", "worktree_overlap_check.py", "ticket_storage.py",
+        "ticket_allocation.py", "governance_check.py", "repository_policy.py",
+    ):
+        shutil.copy2(ROOT / "scripts" / name, governance)
+    shutil.copy2(ROOT / "subprojects/worktrees/conformance.py", governance / "worktree_path_check.py")
+    if legacy:
+        reader = governance / "ticket_activity.py"
+        reader.write_text(
+            reader.read_text(encoding="utf-8").replace("_registry_receipts_by_ticket", "_legacy_registry"),
+            encoding="utf-8",
+        )
+    _run(["git", "add", "."], repo)
+    _run(["git", "commit", "-m", "adopter"], repo)
+    return repo
+
+
+def _registry(repo: Path, *, empty: bool = False) -> dict[str, object]:
+    head = _run(["git", "rev-parse", "HEAD"], repo).stdout.strip()
+    return {
+        "schema": "new-project.terminal-receipt-registry/v1",
+        "repositoryRef": "git@github.com:example/oql-store",
+        "receipts": [] if empty else [{
+            "ticket": "ticket-29462",
+            "outcome": "merged",
+            "targetBranch": "main",
+            "headSha": head,
+            "terminalSha": head,
+            "occurredAt": "2026-12-24T09:28:44Z",
+            "receiptRef": "receipt:github-pr:example/oql-store:6",
+        }],
+    }
+
+
+def _read_floor(
+    repo: Path, package: Path | None = None, plan: str = "", *, check: bool = True
+) -> subprocess.CompletedProcess[str]:
+    cmd = (
+        'set -euo pipefail; ALLOCATOR_PACKAGE_ROOT="$1"; STANDARD_ADOPTION_PLAN="$2"; '
+        'eval "$(sed -n \'/^terminal_receipts_highest() {/,/^}/p\' project/new-ticket.sh)"; '
+        'terminal_receipts_highest'
+    )
+    return _run(["bash", "-c", cmd, "probe", str(package or repo), plan], repo, check=check)
+
+
+class DirectAllocationTests(unittest.TestCase):
+    def test_external_package_preserves_floor_and_existing_reservations(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _adopter(Path(tmp))
+            registry = _write_receipt_registry(repo, _registry(repo))
+            ledger = registry.read_bytes()
+            high = repo / ".git/new-project-ticket-high-water"
+            high.write_text("29461\n", encoding="utf-8")
+            _run(["git", "branch", "keep-existing"], repo)
+            old_refs = _run(["git", "show-ref", "--heads"], repo).stdout.splitlines()
+            for slug, number in (("first", 29463), ("second", 29464)):
+                result = _invoke_allocator(repo, NEW_TICKET, slug=slug)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                receipt = json.loads(result.stdout.splitlines()[-1])
+                self.assertEqual(receipt["ticket"], f"ticket-{number}")
+                self.assertEqual(receipt["branch"], f"ticket/{number}-{slug}")
+                self.assertEqual(high.read_text().strip(), str(number))
+                self.assertEqual(registry.read_bytes(), ledger)
+                self.assertEqual(_run(["git", "status", "--porcelain"], repo).stdout, "")
+                self.assertTrue(set(old_refs) <= set(_run(["git", "show-ref", "--heads"], repo).stdout.splitlines()))
+
+    def test_installed_current_reader_with_empty_registry(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _adopter(Path(tmp), legacy=False)
+            _write_receipt_registry(repo, _registry(repo, empty=True))
+            result = _invoke_allocator(repo, repo / "project/new-ticket.sh")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(result.stdout.splitlines()[-1])["ticket"], "ticket-29461")
+
+    def test_missing_package_reader_or_policy_cannot_hide_a_registry(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _init_fixture(Path(tmp))
+            registry = _write_receipt_registry(repo, _registry(repo))
+            original = registry.read_bytes()
+            # Exercise the same entry point for direct calls and standard upgrades.
+            incomplete = Path(tmp) / "incomplete package"
+            incomplete.mkdir()
+            for plan in ("", "plan.json"):
+                with self.subTest(plan=plan):
+                    result = _read_floor(repo, incomplete, plan, check=False)
+                    self.assertEqual(result.returncode, 4)
+                    self.assertIn("GOV-TICKET-LOCK-002", result.stderr)
+            (repo / ".governance/ticket-activity.json").unlink()
+            result = _read_floor(repo, ROOT, check=False)
+            self.assertEqual(result.returncode, 4)
+            self.assertIn("GOV-TICKET-LOCK-002", result.stderr)
+            self.assertEqual(registry.read_bytes(), original)
+
+    @unittest.skipIf(os.name == "nt", "symlink creation may require privileges")
+    def test_dangling_registry_is_not_an_absent_optional_registry(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _init_fixture(Path(tmp))
+            registry = _write_receipt_registry(repo, _registry(repo))
+            registry.unlink()
+            registry.symlink_to("missing.json")
+            result = _read_floor(repo, check=False)
+            self.assertEqual(result.returncode, 4)
+            self.assertIn("GOV-TICKET-LOCK-002", result.stderr)
+            self.assertTrue(registry.is_symlink())
+
+    def test_invalid_or_unreadable_evidence_fails_before_reservation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _adopter(Path(tmp))
+            branches = _run(["git", "show-ref", "--heads"], repo).stdout
+            high = repo / ".git/new-project-ticket-high-water"
+            valid = _registry(repo)
+            for reason, allocator, payload in (
+                ("missing reader API", repo / "project/new-ticket.sh", valid),
+                ("malformed", NEW_TICKET, "{"),
+                ("wrong repository", NEW_TICKET, dict(valid, repositoryRef="git@github.com:another/project")),
+            ):
+                with self.subTest(reason=reason):
+                    registry = _write_receipt_registry(repo, payload)
+                    before = registry.read_bytes()
+                    result = _invoke_allocator(repo, allocator)
+                    self.assertNotEqual(result.returncode, 0, result.stdout)
+                    self.assertIn("GOV-TICKET-LOCK-002", result.stderr)
+                    self.assertNotIn("Traceback", result.stderr)
+                    self.assertFalse(high.exists())
+                    self.assertEqual(registry.read_bytes(), before)
+                    self.assertEqual(_run(["git", "show-ref", "--heads"], repo).stdout, branches)
+                    self.assertFalse((repo / ".git/new-project-ticket-allocation.lock").exists())
+                    self.assertFalse((repo / ".worktrees").exists())
 
 
 class TerminalReceiptFloorTests(unittest.TestCase):
@@ -176,35 +313,20 @@ class TerminalReceiptFloorTests(unittest.TestCase):
                     ],
                 },
             )
-            script = (
-                "set -euo pipefail; STANDARD_ADOPTION_PLAN=''; ALLOCATOR_PACKAGE_ROOT=''; "
-                "eval \"$(sed -n '/^terminal_receipts_highest() {/,/^}/p' project/new-ticket.sh)\"; "
-                "terminal_receipts_highest"
-            )
-            result = _run(["bash", "-c", script], repo)
+            result = _read_floor(repo)
             self.assertEqual(result.stdout.strip(), "29462")
 
     def test_shell_function_returns_zero_when_registry_absent(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             repo = _init_fixture(Path(tmp))
-            script = (
-                "set -euo pipefail; STANDARD_ADOPTION_PLAN=''; ALLOCATOR_PACKAGE_ROOT=''; "
-                "eval \"$(sed -n '/^terminal_receipts_highest() {/,/^}/p' project/new-ticket.sh)\"; "
-                "terminal_receipts_highest"
-            )
-            result = _run(["bash", "-c", script], repo)
+            result = _read_floor(repo)
             self.assertEqual(result.stdout.strip(), "0")
 
     def test_shell_function_fails_closed_on_corrupt_registry(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             repo = _init_fixture(Path(tmp))
             _write_receipt_registry(repo, "{not-valid-json")
-            script = (
-                "set -euo pipefail; STANDARD_ADOPTION_PLAN=''; ALLOCATOR_PACKAGE_ROOT=''; "
-                "eval \"$(sed -n '/^terminal_receipts_highest() {/,/^}/p' project/new-ticket.sh)\"; "
-                "terminal_receipts_highest"
-            )
-            result = _run(["bash", "-c", script], repo, check=False)
+            result = _read_floor(repo, check=False)
             self.assertEqual(result.returncode, 4)
             self.assertIn("GOV-TICKET-LOCK-002", result.stderr)
 
@@ -230,12 +352,7 @@ class TerminalReceiptFloorTests(unittest.TestCase):
                     ],
                 },
             )
-            script = (
-                "set -euo pipefail; STANDARD_ADOPTION_PLAN=''; ALLOCATOR_PACKAGE_ROOT=''; "
-                "eval \"$(sed -n '/^terminal_receipts_highest() {/,/^}/p' project/new-ticket.sh)\"; "
-                "terminal_receipts_highest"
-            )
-            result = _run(["bash", "-c", script], repo, check=False)
+            result = _read_floor(repo, check=False)
             self.assertEqual(result.returncode, 4)
             self.assertIn("GOV-TICKET-LOCK-002", result.stderr)
 
@@ -270,15 +387,10 @@ class TerminalReceiptFloorTests(unittest.TestCase):
                 "def load_policy(root): raise AssertionError('legacy resolver must not be selected')\n",
                 encoding="utf-8",
             )
-            allocator_root = Path(tmp) / "allocator"
+            allocator_root = Path(tmp) / "allocator package"
             (allocator_root / "scripts").mkdir(parents=True)
             shutil.copyfile(TICKET_ACTIVITY, allocator_root / "scripts" / "ticket_activity.py")
-            script = (
-                f"set -euo pipefail; STANDARD_ADOPTION_PLAN=/tmp/plan.json; ALLOCATOR_PACKAGE_ROOT={allocator_root!s}; "
-                "eval \"$(sed -n '/^terminal_receipts_highest() {/,/^}/p' project/new-ticket.sh)\"; "
-                "terminal_receipts_highest"
-            )
-            result = _run(["bash", "-c", script], repo)
+            result = _read_floor(repo, allocator_root, "plan.json")
             self.assertEqual(result.stdout.strip(), "29462")
 
 

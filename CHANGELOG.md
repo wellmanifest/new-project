@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.20.194] - 2027-01-01
+
+- Use the allocator’s own reader to check terminal ticket numbers in older projects. Stop before reservation if the registry is invalid or its required reader is unavailable. [ticket-612]
+
 ## [0.20.193] - 2027-01-01
 
 - Avoid reporting a pull request’s own changes as a base conflict when a delayed check sees its exact merge on the remote target. Keep checking for earlier overlapping edits. [ticket-611]
