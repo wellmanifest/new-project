@@ -998,3 +998,55 @@ fixes `#815` (`[ticket-557]`, preserving branch-only ticket numbers on first
 native allocation) and `#816` (`[ticket-559]`, allowing untracked Wellman
 scaffold alongside exact committed `.governance/docs.json`). This observation
 grants neither writer nor merge authority.
+
+### Reconcile a retained first migration after merge (0.20.195)
+
+A local file-based adopter can still have the original installer bytes in
+its primary checkout after the first governance ticket was merged. Keep the
+original receipt and the released ticket checkout. Use a trusted published
+copy of the standard to inspect the primary before requesting another ticket.
+
+```sh
+python3 -B /published/source/scripts/bootstrap_primary_reconciliation.py \
+  --primary /path/to/primary --worktree-id ticket-001--adoption
+```
+
+Save the JSON plan in the controller's recovery store. Its digest covers the
+repository, registered primary, original base, receipt and file hashes,
+published source, terminal merge, retained branch, peers, leases and exact
+paths to materialize. Planning is read-only. It requires a complete history,
+an unchanged local `main`, and an observed `origin/main` pointing to the
+recorded two-parent merge with the submitted tree. A later tip, squash,
+missing lease, active writer, staged or hidden change, unrelated untracked
+file, symlink or ambiguous ticket stops this operation. The adapter handles
+regular files up to 1 MiB and SHA-1 Git repositories. It does not fetch.
+
+The protected local controller must check the live remote, exclusive access
+and the owner's grant for this exact digest. It calls
+`reconcile(primary, proposal, authorization_fd=fd, verifier=verify)` from the
+trusted source. Only the controller selects the verifier and opens the
+bounded, regular authorization file. The verifier must independently
+authenticate the request, issuer, grant validity, exclusivity and merge.
+It returns `requestDigest`, `verificationRef`, `operation` equal to the plan
+schema, `exclusiveWriter` set to true, `targetSha`, `headSha` and
+`mergeAuthority`. A `manual-owner-override` records the human merge alone.
+An `autonomous-validator-proof` also requires the exact `approvedHeadSha`
+and an `independentReviewRef`. A local terminal receipt alone cannot establish
+either authority. The CLI has no apply option.
+
+The controller rechecks observations under the allocation, lease and index
+locks. It retains installer files in place, creates the two ticket carriers
+and can update the ticket's explicitly scoped `pyproject.toml` or
+`package.json` from the exact merged blobs. The previous packaging bytes
+remain in the accepted base. A private target index precedes the guarded
+branch update. No other branch, worktree or lease is retired.
+
+After an interruption keep the original plan, authorization and
+`.git/new-project-bootstrap-<digest>.json` journal. An owner controller can
+revalidate and retry the same operation with matching evidence. It accepts
+only original or exact target bytes for pending paths and a complete old or
+new index. A completed retry reports `already_reconciled`. If locks survive
+a process crash, obtain controller recovery of their owners before retrying.
+Never discard competing edits. Re-run the normal work-start and overlap
+checks before asking the allocator for the next ticket. The result grants
+no writer, review or publication rights.
