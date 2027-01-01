@@ -55,6 +55,108 @@ class PublishedDeliveryBaseTest(unittest.TestCase):
     def assert_overlap(self, base):
         self.assertIn("GOV-BASE-002", [finding.code for finding in self.findings(base)])
 
+    def publish_then_detach(self, base):
+        self.git("checkout", "-qb", "ticket-001", base)
+        head = self.commit("src/feature.py", "feature\n")
+        self.git("checkout", "-q", "main")
+        self.git("merge", "--no-ff", "-qm", "Integrate ticket", head)
+        self.publish()
+        self.git("checkout", "-q", "--detach", head)
+        return head
+
+    def test_detached_pr_before_and_after_the_exact_merge(self):
+        head = self.publish_then_detach(self.accepted)
+        merge = self.git("rev-parse", "origin/main")
+        self.git("update-ref", "refs/remotes/origin/main", self.accepted)
+        self.assertEqual([], self.findings(self.accepted))
+        self.git("update-ref", "refs/remotes/origin/main", merge)
+        self.assertEqual([], self.findings(self.accepted))
+        self.assertEqual(head, self.git("rev-parse", "HEAD"))
+        self.git("checkout", "-q", "--detach", merge)
+        self.assertEqual([], self.findings(self.accepted))
+
+    def test_detached_pr_keeps_the_accepted_to_event_base_comparison(self):
+        event_base = self.commit("src/target.py", "other delivery\n")
+        self.publish_then_detach(event_base)
+        findings = self.findings(event_base)
+        self.assertEqual(["GOV-BASE-002"], [finding.code for finding in findings])
+        self.assertEqual("suppliedBase", findings[0].evidence["source"])
+        self.assertEqual(["src/target.py"], findings[0].evidence["overlappingPaths"])
+        self.assert_overlap(self.accepted)
+        self.assertIn("GOV-BASE-001", [item.code for item in self.findings("missing-base")])
+
+    def test_detached_pr_requires_a_clean_checkout_and_remote_evidence(self):
+        head = self.publish_then_detach(self.accepted)
+        self.git("config", "status.showUntrackedFiles", "no")
+        extra = self.root / "untracked"
+        extra.write_text("pending\n")
+        self.assert_overlap(self.accepted)
+        extra.unlink()
+        (self.root / "src/feature.py").write_text("dirty\n")
+        self.assert_overlap(self.accepted)
+        self.git("add", "src/feature.py")
+        self.assert_overlap(self.accepted)
+        self.git("restore", "--source=HEAD", "--staged", "--worktree", "src/feature.py")
+        self.git("checkout", "-q", "ticket-001")
+        self.assert_overlap(self.accepted)
+        self.git("checkout", "-q", "--detach", head)
+        self.git("update-ref", "-d", "refs/remotes/origin/main")
+        self.assert_overlap(self.accepted)
+
+    def test_detached_pr_rejects_another_tree(self):
+        before = self.merge_feature("docs/other.md")
+        self.git("checkout", "-q", "--detach", "ticket-001")
+        self.assert_overlap(before)
+
+    def test_detached_pr_requires_the_merge_to_remain_the_target_tip(self):
+        head = self.publish_then_detach(self.accepted)
+        merge = self.git("rev-parse", "origin/main")
+        later = self.git("commit-tree", "HEAD^{tree}", "-p", merge, "-m", "Later delivery")
+        original = governance.git_output
+
+        def advance_during_inspection(root, arguments):
+            result = original(root, arguments)
+            if arguments[0] == "status":
+                self.git("update-ref", "refs/remotes/origin/main", later, merge)
+            return result
+
+        with patch.object(governance, "git_output", side_effect=advance_during_inspection):
+            self.assert_overlap(self.accepted)
+        self.assertEqual(later, self.git("rev-parse", "origin/main"))
+        self.assertEqual(head, self.git("rev-parse", "HEAD"))
+        self.assert_overlap(self.accepted)
+
+    def test_detached_pr_requires_readable_git_evidence(self):
+        self.publish_then_detach(self.accepted)
+        original = governance.git_output
+
+        def observe(root, arguments):
+            if arguments[0] == command:
+                raise subprocess.CalledProcessError(128, ["git", *arguments])
+            return original(root, arguments)
+
+        for command in ("branch", "rev-list", "status"):
+            with self.subTest(command=command), patch.object(governance, "git_output", side_effect=observe):
+                self.assert_overlap(self.accepted)
+
+    def test_detached_pr_rejects_ambiguous_or_unrelated_parents(self):
+        head = self.publish_then_detach(self.accepted)
+        tree = self.git("rev-parse", "HEAD^{tree}")
+        other = self.git("commit-tree", tree, "-m", "Unrelated")
+        for parents in (
+            (head, self.accepted), (self.accepted, head, other),
+            (self.accepted, other), (self.accepted,),
+        ):
+            with self.subTest(parents=parents):
+                args = [arg for parent in parents for arg in ("-p", parent)]
+                target = self.git("commit-tree", tree, *args, "-m", "Different integration")
+                self.git("update-ref", "refs/remotes/origin/main", target)
+                self.assert_overlap(self.accepted)
+        self.git("checkout", "-q", "--detach", other)
+        target = self.git("commit-tree", tree, "-p", self.accepted, "-p", other, "-m", "Unrelated head")
+        self.git("update-ref", "refs/remotes/origin/main", target)
+        self.assert_overlap(self.accepted)
+
     def test_clean_published_single_commit_uses_its_preceding_base(self):
         self.commit("src/feature.py", "feature\n")
         self.publish()

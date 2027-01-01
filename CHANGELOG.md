@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.20.193] - 2027-01-01
+
+- Avoid reporting a pull request’s own changes as a base conflict when a delayed check sees its exact merge on the remote target. Keep checking for earlier overlapping edits. [ticket-611]
+
 ## [0.20.192] - 2027-01-01
 
 - Derive each pull request check for a static, single-axis job matrix. Keep version strings intact and omit jobs with a proven push-only guard. Refuse ambiguous matrices before writing a declaration. [ticket-610]
