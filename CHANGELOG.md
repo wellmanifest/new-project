@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.20.197] - 2027-01-01
+
+- Preserve the exact autonomous Planfile scope during ticket allocation. Reject conflicting paths, invalid consent and a mismatched repository before fetching or reserving a ticket. [ticket-618]
+
 ## [0.20.196] - 2027-01-01
 
 - Preserve the existing ignore file in Node workspaces with complete rules. Add Python build rules only for regular package metadata at the root or in a direct package directory. [ticket-617]
