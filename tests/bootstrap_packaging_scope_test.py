@@ -598,7 +598,7 @@ class ChecksumRefreshScopeTest(unittest.TestCase):
     def _add_scope(self, paths):
         req = {
             'schema': 'new-project.bootstrap-packaging-scope/v1',
-            'requestId': 'checksum-scope-1',
+            'requestId': 'checksum-scope-' + str(json.loads(self.lease.read_text())['leaseRevision']),
             'ticket': 'ticket-001',
             'headSha': self.head,
             'paths': paths,
@@ -829,6 +829,121 @@ class ChecksumRefreshScopeTest(unittest.TestCase):
         sums.unlink()
         sums.write_bytes(saved)
 
+
+    def _advance_target(self):
+        self._add_scope(['Dockerfile', 'compose.yaml'])
+        old = self.head
+        upstream = self.fixture.base / 'upstream'
+        self.fixture.command(self.fixture.base, 'git', 'clone', '--quiet', '--no-hardlinks',
+                             str(self.primary), str(upstream))
+        def upstream_git(*args):
+            self.fixture.command(upstream, 'git', *args)
+        upstream_git('config', 'user.name', 'Fixture')
+        upstream_git('config', 'user.email', 'fixture@example.invalid')
+        tracked = upstream / 'compose.yaml'
+        tracked.write_text('services:\n  app:\n    image: python:3.14-slim\n')
+        rows = self.base_sums.decode().splitlines()
+        self.base_sums = ''.join((self.sha(tracked) + '  compose.yaml' if row.endswith('  compose.yaml')
+                                  else row) + '\n' for row in rows).encode()
+        (upstream / 'SHA256SUMS').write_bytes(self.base_sums)
+        upstream_git('commit', '--quiet', '-m', 'Advance target', '--', 'compose.yaml', 'SHA256SUMS')
+        self.git('fetch', '--quiet', str(upstream), 'main:refs/remotes/origin/main')
+        self.git('merge', '--ff-only', 'refs/remotes/origin/main')
+        self.head = self.git('rev-parse', 'HEAD')
+        self.fixture.command(self.root, 'git', 'merge', '--ff-only', self.head)
+        intent = json.loads(self.intent.read_bytes())
+        intent['delivery']['acceptedBaseSha'] = self.head
+        self.intent.write_text(json.dumps(intent, indent=2) + '\n')
+        self.primary_receipt = self.primary / '.subactor/receipts/bootstrap-adoption.json'
+        self.assertEqual(self.receipt.read_bytes(), self.primary_receipt.read_bytes())
+        # The target may already have local changes to the newly advanced component.
+        (self.root / 'compose.yaml').write_text('services:\n  app:\n    image: local-only\n')
+        manifest = self.root / '.governance/manifest.json'
+        manifest.write_bytes(manifest.read_bytes() + b'\n')
+        self.base_request = self._refresh_request(
+            schema='new-project.bootstrap-base-revalidation/v1', requestId='verify-new-base',
+            allocationSha=old, ticketDirtyDigest=self.module().start.dirty_observation(self.root)[1])
+        del self.base_request['originalChecksumsSha256']
+        self.base_request_path = self.fixture.base / 'new-base.json'
+        self.base_request_path.write_text(json.dumps(self.base_request))
+
+    def test_advanced_base_revalidates_exact_receipt_before_checksum_scope(self):
+        self._advance_target()
+        c = self.module()
+        overlap = c.sibling('worktree_overlap_check')
+        def contested():
+            a, b = [overlap.inspect_checkout(p, overlap.DEFAULT_IGNORE) for p in (self.primary, self.root)]
+            return overlap.contested_paths(a, b, overlap.DEFAULT_IGNORE)
+        self.assertTrue(contested())
+        with self.assertRaisesRegex(PermissionError, 'base_revalidation_required'):
+            self._add_scope(['SHA256SUMS'])
+        original = self.receipt.read_bytes()
+        lease = self.lease.read_bytes()
+        args = (self.root, self.base_request_path, 'agent:fixture', 'checksum-test')
+        self.assertEqual(c.revalidate_base(*args)['status'], 'planned')
+        self.assertEqual(original, self.primary_receipt.read_bytes())
+        result = c.revalidate_base(*args, apply=True)
+        self.assertEqual(result['status'], 'revalidated')
+        self.assertEqual(c.revalidate_base(*args, apply=True), result)
+        self.assertEqual(original, self.receipt.read_bytes())
+        self.assertEqual(lease, self.lease.read_bytes())
+        self.assertEqual(json.loads(self.primary_receipt.read_bytes()),
+                         dict(json.loads(original), baseSha=self.head))
+        self.assertEqual(contested(), ())
+        self._add_scope(['SHA256SUMS'])
+        self._modify_in_scope()
+        self._refresh_request()
+        c.amend_checksum_refresh(self.root, self.refresh_request_path, 'agent:fixture', 'checksum-test', apply=True)
+        self.assertEqual((self.root / 'SHA256SUMS').read_bytes(), self._format_sums(self.root, self.order))
+
+    def test_advanced_base_refuses_stale_inputs_and_recovers_prepared_write(self):
+        self._advance_target()
+        c = self.module()
+        lease, original = self.lease.read_bytes(), self.receipt.read_bytes()
+        args = (self.root, self.base_request_path, 'agent:fixture', 'checksum-test')
+        def reject(*params):
+            with self.assertRaises((PermissionError, ValueError, OSError, c.start.ObservationError)):
+                c.revalidate_base(*(params or args), apply=True)
+            self.assertEqual(self.lease.read_bytes(), lease)
+            self.assertEqual(self.primary_receipt.read_bytes(), original)
+        reject(self.root, self.base_request_path, 'agent:foreign', 'checksum-test')
+        reject(self.root, self.base_request_path, 'agent:fixture', 'foreign')
+        for change in (dict(fencingToken=12), dict(leaseRevision=0), dict(allocationSha='b' * 40),
+                       dict(headSha=self.base_request['allocationSha']), dict(ticketDirtyDigest='f' * 64),
+                       dict(bootstrapReceiptSha256='f' * 64), dict(intentSha256='e' * 64)):
+            with self.subTest(change=change):
+                self.base_request_path.write_text(json.dumps({**self.base_request, **change}))
+                reject()
+        self.base_request_path.write_text(json.dumps(self.base_request))
+        self.git('update-ref', 'refs/remotes/origin/main', self.base_request['allocationSha'])
+        reject()
+        self.git('update-ref', 'refs/remotes/origin/main', self.head)
+        self.git('update-index', '--assume-unchanged', 'README.md')
+        reject()
+        self.git('update-index', '--no-assume-unchanged', 'README.md')
+        for path in (self.primary / 'VERSION', self.primary / 'unrelated', self.root / 'unrelated',
+                     self.root / 'compose.yaml', self.primary / '.governance/governance_check.py'):
+            before = path.read_bytes() if path.exists() else None
+            try:
+                path.write_bytes(b'changed\n')
+                reject()
+            finally:
+                if before is None:
+                    path.unlink()
+                else:
+                    path.write_bytes(before)
+        atomic = c.store.atomic_at
+        def interrupt(fd, name, data, **kw):
+            if name == 'bootstrap-adoption.json':
+                raise OSError('interrupted')
+            return atomic(fd, name, data, **kw)
+        with patch.object(c.store, 'atomic_at', interrupt):
+            with self.assertRaisesRegex(OSError, 'interrupted'):
+                c.revalidate_base(*args, apply=True)
+        self.assertEqual(self.primary_receipt.read_bytes(), original)
+        self.assertEqual(c.revalidate_base(*args, apply=True)['status'], 'revalidated')
+        self.assertEqual(self.receipt.read_bytes(), original)
+        self.assertEqual(self.lease.read_bytes(), lease)
 
 if __name__ == '__main__':
     unittest.main()
