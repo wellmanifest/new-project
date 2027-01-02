@@ -881,6 +881,8 @@ NEXT VALIDATION
 
 ## PROCEDURA VALIDATION
 
+W projektach Pythona z pomocnikami testów sprawdź, [skąd pytest importuje moduły](docs/information/python-test-imports.md).
+
 ```dsl
 RULE C-VALIDATION-001
 WHEN CHANGE_COMPLETE
