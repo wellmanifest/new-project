@@ -62,8 +62,6 @@ PY
 standard="$fixture/standard"
 target="$fixture/target"
 mkdir -p "$standard" "$target"
-cp -R "$repo_root/governance" "$repo_root/project" "$repo_root/scripts" "$standard/"
-cp -R "$repo_root/error" "$standard/"
 # Copy every source the package manifest names, instead of a hand-written list
 # that silently falls behind whenever the package gains a file. ticket-107 added
 # four host sources and this fixture would have kept passing while adoption of
@@ -75,6 +73,11 @@ import sys
 from pathlib import Path
 
 repo_root, standard = Path(sys.argv[1]), Path(sys.argv[2])
+# A parallel Python process can rename a temporary .pyc between listing
+# and copying it. Skip cache directories before descending into them.
+for name in ("governance", "project", "scripts", "error"):
+    shutil.copytree(repo_root / name, standard / name, symlinks=True,
+                    ignore=shutil.ignore_patterns("__pycache__"))
 manifest = json.loads((repo_root / "governance/package-manifest.json").read_text())
 for item in manifest["files"]:
     source = repo_root / item["source"]

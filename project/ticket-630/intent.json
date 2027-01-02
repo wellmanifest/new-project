@@ -1,0 +1,72 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-630",
+  "summary": "Stabilize adoption fixture copying under parallel Python tests (PLF-44913)",
+  "workstream": "governance",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-630/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "tests/adoption-lock.test.sh"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "b1cc6032420af0fecee01f303f5b1112103aa436",
+    "targetBranch": "main",
+    "outcome": "Stabilize adoption fixture copying under parallel Python tests (PLF-44913)",
+    "nonGoals": [
+      "No changes to production code, package inputs or runner policy."
+    ],
+    "complexity": "XS",
+    "estimatedMinutes": 10,
+    "budgets": {
+      "maxImplementationFiles": 1,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Skip Python cache directories before traversing fixture inputs. Continue to require every declared package source.",
+      "components": [
+        {
+          "name": "governance",
+          "paths": [
+            "tests/adoption-lock.test.sh"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the fixture change through the protected review workflow."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "./project/governance-check.sh",
+          "bash tests/adoption-lock.test.sh"
+        ],
+        "evidence": "Parallel cache replacement, required-source checks and full adoption fixture validation."
+      }
+    ]
+  }
+}
