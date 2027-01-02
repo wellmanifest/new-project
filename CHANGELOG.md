@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.20.199] - 2027-01-02
+
+- Recheck the original ticket on an exact delayed GitHub test merge. Keep landed reservations inactive and require all delivery checks. [ticket-624]
+
 ## [0.20.198] - 2027-01-01
 
 - Match numbered scripts and single-character patterns during ticket allocation. Keep directory boundaries and require proof of coverage before reusing a wildcard scope. [ticket-619]

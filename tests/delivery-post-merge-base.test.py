@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise published delivery bases and stale proposals using real Git history."""
 
+import importlib.util
 import subprocess
 import sys
 import tempfile
@@ -592,6 +593,16 @@ class PublishedDeliveryBaseTest(unittest.TestCase):
         self.assertEqual(["GOV-MATERIAL-001"], [finding.code for finding in report.findings])
         self.assertIn(".governance/ticket-activity.override.json", report.findings[0].remediation)
         self.assertIn("git-ancestry", report.findings[0].remediation)
+
+
+def load_tests(loader, tests, _pattern):
+    """Include selection and whole-gate tests in governance-validator.test.sh."""
+    path = Path(__file__).with_name("post-merge-ticket-selection.test.py")
+    spec = importlib.util.spec_from_file_location("post_merge_selection", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    tests.addTests(loader.loadTestsFromModule(module))
+    return tests
 
 
 if __name__ == "__main__":

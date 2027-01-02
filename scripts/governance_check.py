@@ -37,6 +37,7 @@ try:
     try:
         from ticket_activity import (ActivityError, ActivityReadBatch, delivery_landed,
                                      parse_ticket_state_text as _shared_ticket_state,
+                                     registry_path as activity_registry_path,
                                      resolve as resolve_ticket_activity)
     except ModuleNotFoundError:
         _activity_spec = importlib.util.spec_from_file_location(
@@ -51,6 +52,7 @@ try:
         ActivityReadBatch = _activity_module.ActivityReadBatch
         delivery_landed = _activity_module.delivery_landed
         resolve_ticket_activity = _activity_module.resolve
+        activity_registry_path = _activity_module.registry_path
         _shared_ticket_state = _activity_module.parse_ticket_state_text
 finally:
     sys.dont_write_bytecode = _previous_bytecode_policy
@@ -174,6 +176,7 @@ class Report:
         self.findings: list[Finding] = []
         self.snapshot_migrations: dict[str, dict[str, Any]] = {}
         self.cached: bool = False
+        self.published_pr: PublishedPrCheck | None = None
 
     def record_timing(self, phase: str, duration: float) -> None:
         if self.timing:
@@ -4217,6 +4220,123 @@ def is_published_integration(root: Path, target: str, supplied_base: str | None)
         return False
 
 
+@dataclass(frozen=True)
+class PublishedPrCheck:
+    """Immutable subject of a delayed test run. Never a ticket reservation."""
+
+    ticket: TicketRecord
+    base: str
+    head: str
+    checkout: str
+    published: str
+    target_ref: str
+    event_digest: str
+
+
+def _synthetic_pr_event(root: Path, base: str, ticket: str) -> tuple[str, str, str] | None:
+    env = os.environ
+    if (env.get("GITHUB_ACTIONS") != "true" or env.get("CI") != "true"
+            or env.get("GITHUB_EVENT_NAME") != "pull_request"):
+        return None
+    path = Path(env["GITHUB_EVENT_PATH"])
+    if not path.is_absolute() or path.is_symlink() or path.resolve().is_relative_to(root) or not path.is_file():
+        return None
+    raw = path.read_bytes()
+    event = json.loads(raw, object_pairs_hook=_unique_scaffold_pairs)
+    pr = event["pull_request"]
+    repo, number = env["GITHUB_REPOSITORY"], event["number"]
+    checkout, head, branch = env["GITHUB_SHA"], pr["head"]["sha"], pr["head"]["ref"]
+    if not (re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo)
+            and all(re.fullmatch(r"[0-9a-f]{40}", oid) for oid in (base, head, checkout))
+            and type(number) is int and number > 0 and type(pr["number"]) is int and pr["number"] == number
+            and env["GITHUB_REF"] == f"refs/pull/{number}/merge"
+            and pr["state"] == "open" and event["action"] in {"opened", "synchronize", "reopened"}
+            and pr.get("merge_commit_sha") in (None, checkout)
+            and pr["base"]["sha"] == base and pr["base"]["ref"] == env["GITHUB_BASE_REF"] == "main"
+            and branch == env["GITHUB_HEAD_REF"]
+            and re.fullmatch(re.escape(ticket.replace("-", "/", 1)) + r"-[a-z0-9][a-z0-9-]*", branch)
+            and repo == event["repository"]["full_name"]
+            == pr["base"]["repo"]["full_name"] == pr["head"]["repo"]["full_name"]):
+        return None
+    origins = git_output(root, ["config", "--get-all", "remote.origin.url"]).decode().splitlines()
+    if len(origins) != 1 or origins[0].removesuffix(".git") not in {
+        f"https://github.com/{repo}", f"git@github.com:{repo}",
+    }:
+        return None
+    return head, checkout, hashlib.sha256(raw).hexdigest()
+
+
+def _verify_published_pr(root, record, config, changed, base):
+    event = _synthetic_pr_event(root, base, record.directory.name)
+    if not event:
+        return None
+    head, checkout, digest = event
+    target_ref = "refs/remotes/origin/main"
+    published = git_output(root, ["rev-parse", "--verify", target_ref + "^{commit}"]).decode().strip()
+    if published == checkout or git_output(root, ["branch", "--show-current"]).strip():
+        return None
+    for commit in (published, checkout):
+        parents = git_output(root, ["rev-list", "--parents", "-1", commit]).decode().split()
+        if parents != [commit, base, head]:
+            return None
+    trees = git_output(root, ["rev-parse", *(oid + "^{tree}" for oid in (published, checkout, head))]).split()
+    if len(trees) != 3 or len(set(trees)) != 1 or not _is_git_ancestor(root, base, head):
+        return None
+    # The pytest integration supplies explicit paths. A subset, or a rename
+    # that conceals a deletion, must not narrow the historical validation.
+    raw = git_output(root, ["diff", "--name-only", "--no-renames", "-z", base, head, "--"])
+    if sorted(path for path in raw.decode().split("\0") if path) != sorted(changed):
+        return None
+    directory = rel(root, record.directory)
+    if git_output(root, ["ls-tree", base, "--", directory]):
+        return None
+    for name in ("README.md", config["intentFile"]):
+        carrier = record.directory / name
+        key = rel(root, carrier)
+        if (key not in changed or carrier.is_symlink()
+                or git_output(root, ["show", f"{head}:{key}"]) != carrier.read_bytes()):
+            return None
+    if load_ticket_records([record.directory], config) != [record]:
+        return None
+    resolution = resolve_ticket_activity(root, record.directory, set(config.get("activeStatuses", ACTIVE_DEFAULT)))
+    if (resolution.active or resolution.authority != "git-ancestry" or resolution.reason != "delivery-on-target"
+            or activity_registry_path(root).exists()):
+        return None
+    if git_output(root, ["status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none"]):
+        return None
+    if git_output(root, ["rev-parse", "HEAD", target_ref]).decode().split() != [checkout, published]:
+        return None
+    return PublishedPrCheck(record, base, head, checkout, published, target_ref, digest)
+
+
+def published_pr_check(args, root, config, records, changed, base) -> PublishedPrCheck | None:
+    """Revalidate only a file-backed, newly introduced ticket in a test merge."""
+    if (not base or args.base != base or args.head != "HEAD" or args.actor not in {"agent", "ci"}
+            or args.enforce_approval or args.approved_ticket or args.approval_source or args.approval_evidence
+            or args.resolved_ticket_output or args.trusted_human_change or args.migration_authorization
+            or args.expected_head or args.expected_repository or args.expected_pull_request is not None):
+        return None
+    prefix = config["root"].rstrip("/") + "/"
+    names = {path[len(prefix):].split("/", 1)[0] for path in changed if path.startswith(prefix + "ticket-")}
+    if len(names) != 1:
+        return None
+    matching = [r for r in records if r.directory.name in names]
+    if len(matching) != 1:
+        return None
+    record = matching[0]
+    if (record.external or record.files is not None or record.intent_error or not record.intent
+            or record.intent.get("schema") != "new-project.intent/v3" or record.status != "IN_PROGRESS"):
+        return None
+    delivery = record.intent.get("delivery")
+    if (not isinstance(delivery, dict) or delivery.get("targetBranch") != "main"
+            or delivery.get("acceptedBaseSha") != base):
+        return None
+    try:
+        return _verify_published_pr(root, record, config, changed, base)
+    except (ActivityError, KeyError, TypeError, AttributeError, OSError, ValueError, subprocess.CalledProcessError):
+        return None
+
+
 def is_integrated_pr_head(
     root: Path,
     target_ref: str,
@@ -4274,6 +4394,10 @@ def observe_delivery_bases(root, delivery, accepted_sha, intent_path, base, repo
         except (subprocess.CalledProcessError, FileNotFoundError):
             continue
         supplied_base = next((sha for source, sha in observed if source == "suppliedBase"), None)
+        late = report.published_pr
+        if (late and late.target_ref == target_ref and late.published == current_target
+                and late.base == accepted_sha == supplied_base and late.ticket.intent["delivery"] is delivery):
+            break
         if is_published_integration(root, current_target, supplied_base) or is_integrated_pr_head(
             root, target_ref, current_target, supplied_base, accepted_sha,
         ):
@@ -6045,6 +6169,7 @@ def run_governance_checks(
     manifest: dict[str, Any],
     report: Report,
 ) -> str | None:
+    report.published_pr = None
     lock_path = optional_repo_path(root, args.lock, "GOV-SYNC-001", "governance lock", report)
     profiles_path = optional_repo_path(root, args.stack_profiles, "GOV-MANIFEST-001", "stack-profile", report)
     repository_policy = selected_policy(manifest)
@@ -6094,18 +6219,42 @@ def run_governance_checks(
     timed_step(report, "check_domain_contracts", check_domain_contracts, root, manifest, report)
     timed_step(report, "check_docker_image_references", check_docker_image_references, root, manifest, report)
     timed_step(report, "check_stacks", check_stacks, root, manifest, profiles_path, report)
-    timed_step(report, "check_ticket_content", check_ticket_content, root, directories, active, manifest["ticket"], report, records)
+    # Keep the live set untouched. Historical evidence is scoped to the read-only
+    # content, coordination and delivery checks of this CI invocation.
+    scope = active
+    if not historical_tickets and os.environ.get("GITHUB_EVENT_NAME") == "pull_request":
+        late = published_pr_check(args, root, manifest["ticket"], records, changed, base)
+        if late is not None:
+            if active:
+                report.add(
+                    "GOV-TICKET-005", "A delivered PR cannot be checked under a competing reservation.",
+                    "Reconcile the active ticket independently before retrying.", changed,
+                )
+            else:
+                report.published_pr = late
+                scope = [late.ticket]
+    timed_step(report, "check_ticket_content", check_ticket_content, root, directories, scope, manifest["ticket"], report, records)
     repair_changed = [path for path in changed if path not in verified_import_paths(report)]
-    timed_step(report, "check_coordination", check_coordination, root, manifest, records, repair_changed, adoption_paths, report, active)
+    timed_step(report, "check_coordination", check_coordination, root, manifest, records, repair_changed, adoption_paths, report, scope)
     timed_step(report, "check_change_lease", check_change_lease, root, report)
     timed_step(report, "check_changed_content", check_changed_content, root, changed, args.actor, args.trusted_human_change, report)
-    return timed_step(
+    selected = timed_step(
         report, "check_change_gate", check_change_gate,
         root, manifest, records, changed, base, args.head, args.approval_source,
         args.approved_ticket, args.approval_evidence, args.expected_repository,
         args.expected_pull_request, args.expected_head, args.enforce_approval,
-        args.elapsed_minutes, adoption_paths, report, active,
+        args.elapsed_minutes, adoption_paths, report, scope,
     )
+    if report.published_pr is None:
+        return selected
+    if (selected != report.published_pr.ticket.directory.name
+            or published_pr_check(args, root, manifest["ticket"], records, changed, base) != report.published_pr):
+        report.add(
+            "GOV-TICKET-005", "The published pull request changed during validation.",
+            "Retry from the original clean, detached CI checkout and a stable target.", changed,
+        )
+    # A test of already delivered history must never emit a live approval subject.
+    return None
 
 
 def formatted_report(payload: dict[str, Any], output_format: str) -> str:
