@@ -4233,7 +4233,9 @@ class PublishedPrCheck:
     event_digest: str
 
 
-def _synthetic_pr_event(root: Path, base: str, ticket: str) -> tuple[str, str, str] | None:
+def _synthetic_pr_event(
+    root: Path, base: str, ticket: str, *, require_merge_sha: bool = False,
+) -> tuple[str, str, str] | None:
     env = os.environ
     if (env.get("GITHUB_ACTIONS") != "true" or env.get("CI") != "true"
             or env.get("GITHUB_EVENT_NAME") != "pull_request"):
@@ -4251,7 +4253,8 @@ def _synthetic_pr_event(root: Path, base: str, ticket: str) -> tuple[str, str, s
             and type(number) is int and number > 0 and type(pr["number"]) is int and pr["number"] == number
             and env["GITHUB_REF"] == f"refs/pull/{number}/merge"
             and pr["state"] == "open" and event["action"] in {"opened", "synchronize", "reopened"}
-            and pr.get("merge_commit_sha") in (None, checkout)
+            and (pr.get("merge_commit_sha") == checkout
+                 or (not require_merge_sha and pr.get("merge_commit_sha") is None))
             and pr["base"]["sha"] == base and pr["base"]["ref"] == env["GITHUB_BASE_REF"] == "main"
             and branch == env["GITHUB_HEAD_REF"]
             and re.fullmatch(re.escape(ticket.replace("-", "/", 1)) + r"-[a-z0-9][a-z0-9-]*", branch)
@@ -4282,36 +4285,41 @@ def _verify_published_pr(root, record, config, changed, base):
     trees = git_output(root, ["rev-parse", *(oid + "^{tree}" for oid in (published, checkout, head))]).split()
     if len(trees) != 3 or len(set(trees)) != 1 or not _is_git_ancestor(root, base, head):
         return None
+    if not _landed_pr_carrier(root, record, config, changed, base, head, checkout, target_ref, published):
+        return None
+    return PublishedPrCheck(record, base, head, checkout, published, target_ref, digest)
+
+
+def _landed_pr_carrier(root, record, config, changed, base, head, checkout, target_ref, published):
     # The pytest integration supplies explicit paths. A subset, or a rename
     # that conceals a deletion, must not narrow the historical validation.
     raw = git_output(root, ["diff", "--name-only", "--no-renames", "-z", base, head, "--"])
     if sorted(path for path in raw.decode().split("\0") if path) != sorted(changed):
-        return None
+        return False
     directory = rel(root, record.directory)
     if git_output(root, ["ls-tree", base, "--", directory]):
-        return None
+        return False
     for name in ("README.md", config["intentFile"]):
         carrier = record.directory / name
         key = rel(root, carrier)
         if (key not in changed or carrier.is_symlink()
                 or git_output(root, ["show", f"{head}:{key}"]) != carrier.read_bytes()):
-            return None
+            return False
     if load_ticket_records([record.directory], config) != [record]:
-        return None
+        return False
     resolution = resolve_ticket_activity(root, record.directory, set(config.get("activeStatuses", ACTIVE_DEFAULT)))
     if (resolution.active or resolution.authority != "git-ancestry" or resolution.reason != "delivery-on-target"
             or activity_registry_path(root).exists()):
-        return None
+        return False
     if git_output(root, ["status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none"]):
-        return None
+        return False
     if git_output(root, ["rev-parse", "HEAD", target_ref]).decode().split() != [checkout, published]:
-        return None
-    return PublishedPrCheck(record, base, head, checkout, published, target_ref, digest)
+        return False
+    return True
 
 
-def published_pr_check(args, root, config, records, changed, base) -> PublishedPrCheck | None:
-    """Revalidate only a file-backed, newly introduced ticket in a test merge."""
-    if (not base or args.base != base or args.head != "HEAD" or args.actor not in {"agent", "ci"}
+def _pr_carrier_record(args, config, records, changed, base):
+    if (not base or args.base != base
             or args.enforce_approval or args.approved_ticket or args.approval_source or args.approval_evidence
             or args.resolved_ticket_output or args.trusted_human_change or args.migration_authorization
             or args.expected_head or args.expected_repository or args.expected_pull_request is not None):
@@ -4327,6 +4335,16 @@ def published_pr_check(args, root, config, records, changed, base) -> PublishedP
     if (record.external or record.files is not None or record.intent_error or not record.intent
             or record.intent.get("schema") != "new-project.intent/v3" or record.status != "IN_PROGRESS"):
         return None
+    return record
+
+
+def published_pr_check(args, root, config, records, changed, base) -> PublishedPrCheck | None:
+    """Revalidate only a file-backed, newly introduced ticket in a test merge."""
+    if args.head != "HEAD" or args.actor not in {"agent", "ci"}:
+        return None
+    record = _pr_carrier_record(args, config, records, changed, base)
+    if record is None:
+        return None
     delivery = record.intent.get("delivery")
     if (not isinstance(delivery, dict) or delivery.get("targetBranch") != "main"
             or delivery.get("acceptedBaseSha") != base):
@@ -4335,6 +4353,85 @@ def published_pr_check(args, root, config, records, changed, base) -> PublishedP
         return _verify_published_pr(root, record, config, changed, base)
     except (ActivityError, KeyError, TypeError, AttributeError, OSError, ValueError, subprocess.CalledProcessError):
         return None
+
+
+def _exact_squash_parent(root: Path, base: str, head: str, published: str, changed: list[str]) -> str | None:
+    """Return only the parent of an exact single-commit, disjoint squash."""
+    if (not changed or git_output(root, ["replace", "--list"])
+            or git_output(root, ["rev-list", "--parents", "-1", head]).decode().split() != [head, base]):
+        return None
+    parents = git_output(root, ["rev-list", "--parents", "-1", published]).decode().split()
+    if len(parents) != 2 or parents[0] != published:
+        return None
+    prior = parents[1]
+    if not _is_git_ancestor(root, base, prior):
+        return None
+
+    # Compare both sides of the integration by full object IDs, file modes
+    # and literal paths. A similar patch or an identical ticket name is insufficient.
+    def delta(start, end):
+        return git_output(root, ["diff", "--raw", "--no-abbrev", "--no-renames", "-z",
+                                 "--ignore-submodules=none", "--no-ext-diff", "--no-textconv", start, end, "--"])
+
+    if (delta(base, head) != delta(prior, published) or delta(base, prior) != delta(head, published)
+            or git_output(root, ["--literal-pathspecs", "rev-list", "--full-history", "--max-count=1",
+                                 f"{base}..{prior}", "--", *changed])):
+        return None
+    return prior
+
+
+def _direct_squash_evidence(root, config, record, changed, base, head):
+    """Diagnose an explicit PR head checked after its patch landed by squash."""
+    ticket = record.directory.name
+    event = _synthetic_pr_event(root, base, ticket, require_merge_sha=True)
+    if not event or event[0] != head or event[1] in (base, head):
+        return None
+    target = "refs/remotes/origin/main"
+    published = git_output(root, ["rev-parse", "--verify", target + "^{commit}"]).decode().strip()
+    if published in (base, head, event[1]) or git_output(root, ["branch", "--show-current"]).strip():
+        return None
+    prior = _exact_squash_parent(root, base, head, published, changed)
+    if not prior or git_output(root, ["ls-tree", prior, "--", rel(root, record.directory)]):
+        return None
+    # Git status alone ignores assume-unchanged or sparse index entries.
+    entries = git_output(root, ["ls-files", "-v", "-z"]).split(b"\0")
+    if any(entry and not entry.startswith(b"H ") for entry in entries):
+        return None
+    if not _landed_pr_carrier(root, record, config, changed, base, head, head, target, published):
+        return None
+    if (_synthetic_pr_event(root, base, ticket, require_merge_sha=True) != event
+            or git_output(root, ["branch", "--show-current"]).strip()
+            or git_output(root, ["rev-parse", "HEAD", target]).decode().split() != [head, published]):
+        return None
+    return {"reason": "direct-head-squash-on-target", "ticket": ticket, "baseSha": base,
+            "headSha": head, "targetParentSha": prior, "targetSha": published, "grantsAuthority": False}
+
+
+def explain_direct_squash(args, root, config, records, changed, base, finding):
+    """Only explain an existing error. Never choose a ticket or grant approval."""
+    try:
+        if (args.actor != "ci" or not re.fullmatch(r"[0-9a-f]{40}", args.head)
+                or args.changed_file or args.infer_ticket_base or args.base != base):
+            return
+        record = _pr_carrier_record(args, config, records, changed, base)
+        if not record or record.intent.get("ticket") != record.directory.name:
+            return
+        delivery = record.intent.get("delivery")
+        if "delivery" in record.intent and (not isinstance(delivery, dict)
+                or delivery.get("targetBranch") != "main" or delivery.get("acceptedBaseSha") != base):
+            return
+        if not ticket_owns_implementation(record, finding.paths):
+            return
+        evidence = _direct_squash_evidence(root, config, record, changed, base, args.head)
+    except (ActivityError, KeyError, TypeError, AttributeError, OSError, ValueError, subprocess.CalledProcessError):
+        return
+    if evidence:
+        finding.evidence.update(evidence)
+        finding.remediation = (
+            "The exact change already landed by squash on the observed target. Check the original PR, "
+            "its independent review and the integration receipt before considering another ticket. "
+            "This late check remains failed and grants no authority."
+        )
 
 
 def is_integrated_pr_head(
@@ -6246,6 +6343,10 @@ def run_governance_checks(
         args.elapsed_minutes, adoption_paths, report, scope,
     )
     if report.published_pr is None:
+        if selected is None and not active and not historical_tickets and not adoption_paths:
+            missing = [item for item in report.findings if item.code == "GOV-TICKET-001"]
+            if len(missing) == 1 and missing[0].severity == "error":
+                explain_direct_squash(args, root, manifest["ticket"], records, changed, base, missing[0])
         return selected
     if (selected != report.published_pr.ticket.directory.name
             or published_pr_check(args, root, manifest["ticket"], records, changed, base) != report.published_pr):
