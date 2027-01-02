@@ -896,6 +896,22 @@ printf 'stale-left\n' > "$stale_linked/app.py"
 git -C "$stale_linked_b" checkout -- app.py
 moved="$fixture/moved-stale-linked"
 mv "$stale_linked" "$moved"
+
+# The missing directory still has a Git registration. Never drop it or
+# silently repair the fixture during the read-only overlap check.
+if python3 "$checker" --workspace-root "$stale_workspace" --format json \
+  > "$fixture/dangling.json" 2> "$fixture/dangling.err"; then
+  exit 1
+else
+  test "$?" -eq 1
+fi
+grep -q 'GOV-WORKTREE-OVERLAP-003' "$fixture/dangling.json"
+if grep -q 'GOV-WORKTREE-OVERLAP-RESCAN' "$fixture/dangling.err"; then
+  exit 1
+fi
+git -C "$stale_primary" worktree list --porcelain | grep -Fx "worktree $stale_linked"
+test ! -e "$stale_linked"
+
 git clone --quiet "$stale_primary" "$stale_linked"
 git -C "$stale_linked" remote set-url origin git@github.com:example/sample.git
 git -C "$stale_linked" config user.email overlap-test@example.invalid

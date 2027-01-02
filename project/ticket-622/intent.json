@@ -1,0 +1,89 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-622",
+  "summary": "Recheck a worktree overlap audit after a verified concurrent retirement",
+  "workstream": "governance",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P1",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-622/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "scripts/worktree_overlap_check.py",
+    "tests/worktree-overlap-merged-released.test.py",
+    "tests/worktree-overlap.test.sh"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "d13af7cd61799e15d7fe95ab89e353940689804a",
+    "targetBranch": "main",
+    "outcome": "Recheck a worktree overlap audit after a verified concurrent retirement",
+    "nonGoals": [
+      "Out-of-scope changes outside the declared ticket paths."
+    ],
+    "complexity": "XS",
+    "estimatedMinutes": 10,
+    "budgets": {
+      "maxImplementationFiles": 30,
+      "maxAffectedComponents": 3,
+      "maxPublicInterfaceChanges": 3,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Bounded delivery scaffold for ticket-622 (governance); refine before implementation if scope expands.",
+      "components": [
+        {
+          "name": "governance",
+          "paths": [
+            "scripts/worktree_overlap_check.py",
+            "tests/worktree-overlap-merged-released.test.py",
+            "tests/worktree-overlap.test.sh"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Restore accepted base d13af7cd61799e15d7fe95ab89e353940689804a; revert pull request if verification fails."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "./project/governance-check.sh"
+        ],
+        "evidence": "Reproduce the disappearance between registry discovery and inspection with isolated synthetic repositories. When independent terminal, release and fresh registry evidence proves a concurrent clean retirement for the same repository and exact path, allow at most one complete re-scan with fresh candidates, Git directories, identity and overlap checks. Record the reason concisely. (verified with governance gate)."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "./project/governance-check.sh"
+        ],
+        "evidence": "Preserve failure on stale or dangling registrations, unknown or active leases, missing terminal proof, replaced or moved paths, inconsistent identity, unrelated Git errors and repeated change during the second scan. A new conflicting checkout visible on the fresh scan must still block the writer. Never skip unchecked candidates, change the registry or take over another lease. (verified with governance gate)."
+      },
+      {
+        "criterion": "AC-03",
+        "commands": [
+          "./project/governance-check.sh"
+        ],
+        "evidence": "Exercise both discovery and inspection failure cases offline, including unchanged errors and a real overlap. Run the existing overlap suite and governance checks and request independent validation. No live cleanup, bypass, rollout or deployment. (verified with governance gate)."
+      }
+    ]
+  }
+}

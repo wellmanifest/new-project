@@ -164,6 +164,12 @@ class AuditError(RuntimeError):
     """The overlap audit could not complete safely."""
 
 
+class _MissingCheckout(AuditError):
+    def __init__(self, path: Path):
+        self.path = path
+        super().__init__(f"Cannot inspect missing checkout {path}")
+
+
 def load_worktrees_contract():
     """Load the exact managed Worktrees inventory without bytecode writes."""
     script = Path(__file__).resolve()
@@ -216,13 +222,16 @@ def detached_git_env() -> dict[str, str]:
 def run_git(root: Path, *arguments: str) -> str:
     try:
         result = subprocess.run(
-            ["git", "-C", str(root), *arguments],
+            ["git", *arguments],
+            cwd=str(root),
             capture_output=True,
             check=False,
             timeout=20,
             env=detached_git_env(),
         )
     except (OSError, subprocess.TimeoutExpired) as error:
+        if isinstance(error, FileNotFoundError) and error.filename == str(root):
+            raise _MissingCheckout(root) from error
         raise AuditError(f"git failed for {root}: {error}") from error
     if result.returncode != 0:
         detail = (result.stderr or result.stdout).decode('utf-8', 'surrogateescape').strip()
@@ -1879,10 +1888,142 @@ def workspace_candidates(workspace_root):
     return candidate_paths
 
 
+@dataclass(frozen=True)
+class _RetirementWitness:
+    primary: Path
+    common_stat: os.stat_result
+    git_dir: Path
+    identity: str
+    ticket: str
+    branch: str
+    head: str
+    lease_digest: str
+
+
+def _watch_released_peer(common: Path, peer: Path) -> _RetirementWitness | None:
+    """Save positive observations while the registered checkout is still present."""
+    primary = common.parent
+    match = CANONICAL_TICKET_WORKTREE_RE.fullmatch(peer.name)
+    if not match or common.name != ".git" or peer.parent != primary / ".worktrees":
+        return None
+    number, slug = match.groups()
+    branch = f"refs/heads/ticket/{number}-{slug}"
+    lease_path = primary / ".subactor" / "leases" / f"{peer.name}.json"
+    try:
+        # Keep the ordinary path cheap. The full lease and terminal checks
+        # belong to recovery only, never to the normal eligibility decision.
+        raw, digest = _read_regular_bytes(lease_path, max_bytes=_MAX_LEASE_BYTES)
+        lease = _read_strict_json_bytes(raw, max_bytes=_MAX_LEASE_BYTES)
+        if lease.get("phase") != "released" or lease.get("branchRef") != branch:
+            return None
+        observed, git_dir, head = run_git(
+            peer, "rev-parse", "--path-format=absolute", "--git-common-dir", "--git-dir", "HEAD"
+        ).splitlines()
+        private = Path(git_dir)
+        if (
+            Path(observed) != common
+            or private.parent != common / "worktrees"
+            or private.resolve(strict=True) != private
+            or run_git(peer, "symbolic-ref", "HEAD") != branch
+            or not _peer_checkout_clean(peer)
+        ):
+            return None
+        return _RetirementWitness(
+            primary, common.stat(), private, repository_identity(peer),
+            f"ticket-{number}", branch, head, digest,
+        )
+    except (AuditError, OSError, ValueError):
+        return None
+
+
+def _absent(path: Path) -> bool:
+    try:
+        path.lstat()  # A broken symlink is a replacement, not an absent path.
+    except FileNotFoundError:
+        return True
+    return False
+
+
+def _retirement_proof(peer: Path, before: _RetirementWitness) -> tuple | None:
+    """Bind the vanished checkout to the same primary, released owner and merged head."""
+    primary = before.primary
+    common = primary / ".git"
+    try:
+        if (
+            not _absent(peer) or not _absent(before.git_dir)
+            or not os.path.samestat(before.common_stat, common.lstat())
+            or primary.resolve(strict=True) != primary
+            or peer.parent.is_symlink()
+            or repository_identity(primary) != before.identity
+            or run_git(primary, "rev-parse", "--path-format=absolute", "--git-common-dir") != str(common)
+        ):
+            return None
+        target_ref = _resolve_target_branch_and_sha(primary)
+        if not target_ref:
+            return None
+        target, target_sha = target_ref
+        raw = _run_git_bytes(primary, "show", f"{before.head}:project/{before.ticket}/intent.json")
+        if not raw:
+            return None
+        intent = _read_strict_json_bytes(raw)
+        if intent.get("ticket") != before.ticket:
+            return None
+        released = _is_released_canonical_lease(
+            primary, before.ticket, intent.get("workstream"), before.branch,
+            peer.name, before.head, target,
+        )
+        if not released or released[1] != before.lease_digest:
+            return None
+        receipt = _verified_merged_terminal_receipt(
+            primary, before.ticket, before.branch, before.head, target, target_sha,
+        )
+        if receipt and receipt[0]["outcome"] == "merged":
+            return target_ref, released[1], receipt[2]
+    except (ActivityError, AuditError, OSError, ValueError, KeyError, TypeError):
+        pass
+    return None
+
+
 def discover_checkouts(
-    workspace_root: Path, ignore: tuple[str, ...], only_identity: str | None = None
+    workspace_root: Path, ignore: tuple[str, ...], only_identity: str | None = None,
+    *, protected: tuple[Path, ...] = (),
 ) -> list[Checkout]:
-    candidate_paths = workspace_candidates(workspace_root)
+    witnesses: dict[Path, _RetirementWitness] = {}
+    seen: set[Path] = set()
+    try:
+        return _scan_checkouts(workspace_root, ignore, only_identity, seen, witnesses)
+    except _MissingCheckout as error:
+        peer = error.path
+        before = witnesses.get(peer)
+        if before is None or peer in protected:
+            raise
+        proof = _retirement_proof(peer, before)
+        if not proof or peer in registered_worktrees(before.primary):
+            raise
+        # Forget the entire first pass. Do not retry a second disappearance.
+        fresh = _scan_checkouts(workspace_root, ignore, only_identity, set(), None)
+        current = {item.path: item for item in fresh}
+        owner = current.get(before.primary)
+        if (
+            not owner or owner.identity != before.identity
+            or owner.common_git_dir != before.primary / ".git"
+            or seen - {peer} - current.keys()
+            or peer in current
+            or any(item.common_git_dir == owner.common_git_dir
+                   and item.branch == before.branch.removeprefix("refs/heads/") for item in fresh)
+            or _retirement_proof(peer, before) != proof
+        ):
+            raise
+        print(f"GOV-WORKTREE-OVERLAP-RESCAN: verified merged release of {peer.name} at {before.head}",
+              file=sys.stderr)
+        return fresh
+
+
+def _scan_checkouts(
+    workspace_root: Path, ignore: tuple[str, ...], only_identity: str | None,
+    candidate_paths: set[Path], witnesses: dict[Path, _RetirementWitness] | None,
+) -> list[Checkout]:
+    candidate_paths.update(workspace_candidates(workspace_root))
 
     pending = sorted(candidate_paths, key=str)
     inspected: set[Path] = set()
@@ -1905,7 +2046,14 @@ def discover_checkouts(
             if registered is None:
                 registered = registered_worktrees(candidate)
                 registry_by_common[common] = registered
+                if witnesses is not None:
+                    for peer in registered:
+                        watch = _watch_released_peer(common, peer)
+                        if watch:
+                            witnesses[peer] = watch
             discovered = {worktree for worktree in registered if worktree not in candidate_paths}
+        except _MissingCheckout:
+            raise
         except AuditError as error:
             raise AuditError(f"Cannot inspect registered worktrees for {candidate}: {error}") from error
         candidate_paths.update(discovered)
@@ -1914,7 +2062,19 @@ def discover_checkouts(
     checkouts: list[Checkout] = []
     for candidate in sorted(candidate_paths, key=str):
         try:
-            checkouts.append(inspect_checkout(candidate, ignore, only_identity))
+            checkout = inspect_checkout(candidate, ignore, only_identity)
+            witness = witnesses.get(candidate) if witnesses else None
+            if witness and (
+                checkout.path != candidate
+                or checkout.common_git_dir != witness.primary / ".git"
+                or checkout.identity != witness.identity
+                or checkout.head != witness.head
+                or checkout.branch != witness.branch.removeprefix("refs/heads/")
+            ):
+                raise AuditError("Released checkout changed identity during inspection")
+            checkouts.append(checkout)
+        except _MissingCheckout:
+            raise
         except AuditError as error:
             raise AuditError(f"Cannot inspect checkout {candidate}: {error}") from error
     return checkouts
@@ -2238,7 +2398,8 @@ def main(argv: list[str] | None = None) -> int:
             else None
         )
         checkouts = discover_checkouts(
-            args.workspace_root.expanduser().resolve(), ignore, only_identity
+            args.workspace_root.expanduser().resolve(), ignore, only_identity,
+            protected=tuple(path.expanduser().resolve() for path in (args.identity_of, focus_checkout) if path),
         )
         inventory = workspace_inventory(checkouts)
         findings = overlap_findings(
