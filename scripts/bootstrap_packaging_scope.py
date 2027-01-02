@@ -171,7 +171,7 @@ def _safe_repo_bytes(root, rel_path):
     return raw(current)
 
 
-def pinned_packaging(root, primary, request, existing_allowed=()):
+def pinned_packaging(root, primary, request, existing_allowed=(), *, allocation_sha):
     receipt_path = root / BOOTSTRAP_RECEIPT
     receipt_raw = raw(receipt_path)
     require(sha(receipt_raw) == request['bootstrapReceiptSha256'], 'bootstrap_receipt_changed')
@@ -181,7 +181,7 @@ def pinned_packaging(root, primary, request, existing_allowed=()):
     standard = lock.get('standard', {})
     require(receipt.get('schema') == 'new-project.bootstrap-adoption/v1'
             and receipt.get('bootstrapKind') in {'legacy-scaffold', 'fresh'}
-            and receipt.get('baseSha') == request['headSha']
+            and receipt.get('baseSha') == allocation_sha
             and receipt.get('commonGitDir') == store.git(root, 'rev-parse', '--path-format=absolute', '--git-common-dir')
             and receipt.get('sourceRevision') == standard.get('sourceRevision')
             and standard.get('sourceRepository') == 'wellmanifest/new-project'
@@ -204,7 +204,11 @@ def pinned_packaging(root, primary, request, existing_allowed=()):
     markers = {row.get('marker') for row in contract.values() if isinstance(row, dict)}
     allowed = markers & SUPPORTED_MARKERS
     if not set(request['paths']) <= allowed:
-        allowed = allowed | container_prerequisites(root, files)
+        # On an advanced base the only possible addition is SHA256SUMS.
+        # Check the installer-bound original container contract, not the
+        # ticket's editable, extended project manifest.
+        source = primary if allocation_sha != request['headSha'] else root
+        allowed = allowed | container_prerequisites(source, files)
     if CHECKSUM_INVENTORY in request['paths']:
         adoption_paths = (set(existing_allowed) | set(files) | (set(request['paths']) & allowed)) - {CHECKSUM_INVENTORY}
         verify_base_checksum_inventory(root, request['headSha'], adoption_paths)
@@ -225,7 +229,7 @@ def pinned_packaging(root, primary, request, existing_allowed=()):
     return standard['sourceRevision']
 
 
-def live_scope_subject(root, primary, request, lease_raw, intent_raw, actor, session):
+def _live_owner(root, primary, request, lease_raw, intent_raw, actor, session):
     lease, intent = store.decode(lease_raw), store.decode(intent_raw)
     require(sha(lease_raw) == request['leaseSha256'] and sha(intent_raw) == request['intentSha256'], 'scope_cas_changed')
     require(not store.canonical.validate_lease(lease), 'invalid_canonical_lease')
@@ -244,13 +248,20 @@ def live_scope_subject(root, primary, request, lease_raw, intent_raw, actor, ses
     match = store.WORKTREE_ID_RE.fullmatch(root.name)
     require(match is not None and match[1] == request['ticket'], 'canonical_worktree_required')
     branch = 'refs/heads/ticket/' + match[2] + '-' + match[3]
-    require(lease['headSha'] == request['headSha'] and lease['branchRef'] == branch
+    require(lease['branchRef'] == branch
             and store.git(root, 'symbolic-ref', 'HEAD') == branch
             and store.git(root, 'rev-parse', 'HEAD') == request['headSha'], 'branch_or_head_changed')
     accepted = store._accepted_repositories(primary)
     require(lease['repositoryRef'] in accepted, 'repository_binding_mismatch')
     old_paths = intent.get('allowedPaths')
     require(isinstance(old_paths, list) and start.digest(old_paths) == lease['scopeHash'], 'intent_scope_unbound')
+    return lease, intent
+
+
+def live_scope_subject(root, primary, request, lease_raw, intent_raw, actor, session):
+    lease, intent = _live_owner(root, primary, request, lease_raw, intent_raw, actor, session)
+    _check_packaging_base(root, primary, lease, request)
+    old_paths = intent['allowedPaths']
     require(not set(request['paths']) & set(old_paths)
             and not any(start.path_ignored(p, tuple(intent.get('forbiddenPaths', []))) for p in request['paths']), 'path_already_owned_or_forbidden')
     return lease, intent
@@ -309,7 +320,8 @@ def _require_uncontested_scope(root, primary, ticket, head, paths, *, error_code
 
 def transaction(root, primary, request, lease_raw, intent_raw, actor, session, stamp):
     lease, intent = live_scope_subject(root, primary, request, lease_raw, intent_raw, actor, session)
-    revision = pinned_packaging(root, primary, request, existing_allowed=intent['allowedPaths'])
+    revision = pinned_packaging(root, primary, request, existing_allowed=intent['allowedPaths'],
+                                allocation_sha=lease['headSha'])
     require_adoption_intent(intent, lease, request['headSha'], revision)
     _require_uncontested_scope(root, primary, request['ticket'], request['headSha'], request['paths'],
                                error_code='packaging_scope_contested')
@@ -385,31 +397,9 @@ def checksum_refresh_request_value(path, primary):
 
 
 def checksum_refresh_transaction(root, primary, request, lease_raw, intent_raw, actor, session, stamp):
-    lease, intent = store.decode(lease_raw), store.decode(intent_raw)
-    require(sha(lease_raw) == request['leaseSha256'] and sha(intent_raw) == request['intentSha256'], 'scope_cas_changed')
-    require(not store.canonical.validate_lease(lease), 'invalid_canonical_lease')
-    require((lease['ownerActor'], lease['ownerSession']) == (actor, session), 'current_owner_required')
-    require((lease['leaseRevision'], lease['fencingToken'])
-            == (request['leaseRevision'], request['fencingToken']), 'stale_fencing')
-    require(lease['phase'] in {'claimed', 'editing', 'validating'} and not lease['publicationFrozen'], 'inactive_or_frozen_lease')
-    now = datetime.now(timezone.utc)
-    issued, heartbeat, expiry = (datetime.fromisoformat(lease[k].replace('Z', '+00:00'))
-                                 for k in ('issuedAt', 'heartbeatAt', 'expiresAt'))
-    require(issued <= heartbeat <= now < expiry, 'live_owner_required')
-    require(root.name == lease['worktreeId'] and lease['ticketId'] == request['ticket']
-            and lease['workstream'] == intent.get('workstream') == 'governance'
-            and intent.get('ticket') == request['ticket']
-            and intent.get('schema') == 'new-project.intent/v3', 'ticket_scope_mismatch')
-    match = store.WORKTREE_ID_RE.fullmatch(root.name)
-    require(match is not None and match[1] == request['ticket'], 'canonical_worktree_required')
-    branch = 'refs/heads/ticket/' + match[2] + '-' + match[3]
-    require(lease['headSha'] == request['headSha'] and lease['branchRef'] == branch
-            and store.git(root, 'symbolic-ref', 'HEAD') == branch
-            and store.git(root, 'rev-parse', 'HEAD') == request['headSha'], 'branch_or_head_changed')
-    accepted = store._accepted_repositories(primary)
-    require(lease['repositoryRef'] in accepted, 'repository_binding_mismatch')
-    old_paths = intent.get('allowedPaths')
-    require(isinstance(old_paths, list) and start.digest(old_paths) == lease['scopeHash'], 'intent_scope_unbound')
+    lease, intent = _live_owner(root, primary, request, lease_raw, intent_raw, actor, session)
+    _check_packaging_base(root, primary, lease, request)
+    old_paths = intent['allowedPaths']
     require(CHECKSUM_INVENTORY in old_paths, 'checksum_inventory_not_in_scope')
     receipt_raw = raw(root / BOOTSTRAP_RECEIPT)
     require(sha(receipt_raw) == request['bootstrapReceiptSha256'], 'bootstrap_receipt_changed')
@@ -419,7 +409,7 @@ def checksum_refresh_transaction(root, primary, request, lease_raw, intent_raw, 
     standard = lock.get('standard', {})
     require(receipt.get('schema') == 'new-project.bootstrap-adoption/v1'
             and receipt.get('bootstrapKind') in {'legacy-scaffold', 'fresh'}
-            and receipt.get('baseSha') == request['headSha']
+            and receipt.get('baseSha') == lease['headSha']
             and receipt.get('commonGitDir') == store.git(root, 'rev-parse', '--path-format=absolute', '--git-common-dir')
             and receipt.get('sourceRevision') == standard.get('sourceRevision')
             and standard.get('sourceRepository') == 'wellmanifest/new-project'
@@ -648,6 +638,170 @@ def apply_scope_transaction(root, request_path, actor, session, *, apply, operat
                         'NEW_PROJECT_FENCING_TOKEN': str(lease['fencingToken'])}}
 
 
+BASE_SCHEMA = 'new-project.bootstrap-base-revalidation/v1'
+
+
+def _base_identity(root, lease, request):
+    return {'schema': BASE_SCHEMA, 'worktree': root.name, 'leaseId': lease['leaseId'],
+            'owner': lease['ownerActor'], 'session': lease['ownerSession'],
+            'allocationSha': lease['headSha'], 'headSha': request['headSha'],
+            'bootstrapReceiptSha256': request['bootstrapReceiptSha256']}
+
+
+def _base_path(primary, identity):
+    return primary / '.subactor/receipts/bootstrap-base-revalidation' / (start.digest(identity) + '.json')
+
+
+def _advanced_target(primary, lease, target):
+    old = lease['headSha']
+    require(lease['targetBranch'] == 'main' and old != target
+            and lease['pullRequest'] is None and lease['validatorRunId'] is None
+            and store.git(primary, 'symbolic-ref', 'HEAD') == 'refs/heads/main'
+            and store.git(primary, 'rev-parse', 'HEAD') == target
+            and store.git(primary, 'rev-parse', '--verify', 'refs/remotes/origin/main') == target,
+            'exact_upstream_advance_required')
+    common = primary / '.git'
+    require(not (common / 'info/grafts').exists() and not store.git(primary, 'for-each-ref', 'refs/replace')
+            and store.git(primary, 'rev-parse', '--is-shallow-repository') == 'false'
+            and start.git(primary, 'merge-base', old, target).strip() == old, 'target_not_descendant')
+
+
+def _check_packaging_base(root, primary, lease, request):
+    """The lease and ticket receipt always retain the original allocation SHA."""
+    if lease['headSha'] == request['headSha']:
+        return
+    require(request.get('paths', [CHECKSUM_INVENTORY]) == [CHECKSUM_INVENTORY],
+            'advanced_base_checksum_only')
+    _advanced_target(primary, lease, request['headSha'])
+    identity = _base_identity(root, lease, request)
+    try:
+        record = store.decode(raw(_base_path(primary, identity)))
+    except FileNotFoundError as error:
+        raise PermissionError('base_revalidation_required') from error
+    original = raw(root / BOOTSTRAP_RECEIPT)
+    require(isinstance(record, dict) and record.get('identity') == identity
+            and record.get('original') == base64.b64encode(original).decode()
+            and sha(original) == identity['bootstrapReceiptSha256']
+            and raw(primary / BOOTSTRAP_RECEIPT) == encoded(dict(store.decode(original), baseSha=request['headSha'])),
+            'revalidation_receipt_mismatch')
+
+
+def _observe_base(root, primary, common, request, actor, session):
+    lease_bytes = raw(primary / '.subactor/leases' / (root.name + '.json'))
+    intent_bytes = raw(root / 'project' / request['ticket'] / 'intent.json')
+    lease, intent = _live_owner(root, primary, request, lease_bytes, intent_bytes, actor, session)
+    old, target = request['allocationSha'], request['headSha']
+    require(lease['headSha'] == old, 'allocation_head_changed')
+    _advanced_target(primary, lease, target)
+    entries = start.worktrees(primary)
+    require(len(entries) == 2 and {row['worktree'] for row in entries} == {str(primary), str(root)}
+            and all(set(row) == {'worktree', 'HEAD', 'branch'} and row['HEAD'] == target for row in entries),
+            'single_registered_adoption_required')
+    for checkout in (primary, root):
+        flags = start.git(checkout, 'ls-files', '-v', '-z').split('\0')
+        require(all(not entry or entry.startswith('H ') for entry in flags)
+                and not store.git(checkout, 'diff', '--cached', '--name-only', 'HEAD')
+                and store.git(checkout, 'rev-parse', '--path-format=absolute', '--git-common-dir') == str(common),
+                'clean_visible_index_required')
+    original = raw(root / BOOTSTRAP_RECEIPT)
+    receipt = store.decode(original)
+    require(sha(original) == request['bootstrapReceiptSha256'], 'bootstrap_receipt_changed')
+    refreshed = dict(receipt, baseSha=target)
+    start.validate_bootstrap_receipt(primary, receipt, old, str(common))
+    start.validate_bootstrap_receipt(primary, refreshed, target, str(common))
+    manifest = store.decode(raw(primary / '.governance/manifest.json'))
+    files, managed = start.bootstrap_payload_files(primary, manifest, receipt, target)
+    start.verify_bootstrap_files(primary, files, managed)
+    lock = '.governance/manifest.lock.json'
+    require(store.decode(raw(primary / lock))['standard']['sourceRepository'] == 'wellmanifest/new-project'
+            and store.decode(raw(primary / '.governance/ticket-allocation.json'))['mode'] == 'local-single-clone'
+            and store.git(primary, 'config', '--get', 'new-project.ticketStorage', check=False) in {'', 'files'},
+            'local_published_adoption_required')
+    require_adoption_intent(intent, lease, target, receipt['sourceRevision'])
+    changed = set(start.git(primary, 'diff', '--no-renames', '--name-only', '-z', old, target).split('\0'))
+    require(not any(p.startswith('project/ticket-') for p in changed), 'upstream_ticket_collision')
+    require(not changed.intersection(files), 'upstream_changed_bootstrap_inputs')
+    require(set(start.dirty_observation(primary)[2]) <= set(files), 'foreign_primary_edits')
+    _, digest, paths = start.dirty_observation(root)
+    require(digest == request['ticketDirtyDigest'], 'ticket_snapshot_changed')
+    # Only ticket metadata and literal already-owned paths can differ. The
+    # manifest lock and the installed managed payload are never editable here.
+    carrier = 'project/' + request['ticket'] + '/'
+    require(set(paths) <= set(intent['allowedPaths']) | {carrier + 'README.md', carrier + 'intent.json'},
+            'foreign_ticket_edits')
+    for name in set(managed) | {lock, '.governance/package-manifest.json'}:
+        require(sha(_safe_repo_bytes(root, name)) == files[name], 'managed_pin_drift')
+    for name in set(paths) - set(files):
+        _safe_repo_bytes(root, name)
+    for name in changed.intersection(paths):
+        require(name in intent['allowedPaths'] and name != CHECKSUM_INVENTORY,
+                'unapproved_component_change')
+        committed_regular_blob(root, target, name)
+    identity = _base_identity(root, lease, request)
+    evidence = {'identity': identity, 'request': request, 'original': base64.b64encode(original).decode()}
+    return original, encoded(refreshed), _base_path(primary, identity), encoded(evidence)
+
+
+def revalidate_base(root, request_path, actor, session, *, apply=False):
+    """Rebind only the primary receipt after both refs were fast-forwarded by the owner.
+
+    Submit allocationSha, headSha, ticketDirtyDigest from dirty_observation,
+    and the normal owner CAS fields. No refs, lease, source or intent are written.
+    The immutable ticket receipt and an exclusive journal retain the original.
+    """
+    root = Path(root).absolute()
+    _, primary, common = allocation.context(root)
+    require(root == root.resolve() == primary / '.worktrees' / root.name
+            and common == primary / '.git' and store._controller_root(primary)[0] == primary,
+            'canonical_registered_checkout_required')
+    path = Path(request_path).absolute()
+    require(not path.resolve().is_relative_to(primary) and '..' not in path.parts, 'request_must_be_external')
+    request = store.decode(raw(path))
+    require(isinstance(request, dict) and request.get('schema') == BASE_SCHEMA
+            and set(request) == (FIELDS - {'paths'}) | {'allocationSha', 'ticketDirtyDigest'}
+            and re.fullmatch('ticket-[0-9]{3,}', request['ticket'])
+            and re.fullmatch('[a-z0-9][a-z0-9.-]{0,95}', request['requestId'])
+            and all(re.fullmatch('[0-9a-f]{64}', request[k]) for k in
+                    ('leaseSha256', 'intentSha256', 'bootstrapReceiptSha256', 'ticketDirtyDigest'))
+            and all(re.fullmatch('[0-9a-f]{40}', request[k]) for k in ('headSha', 'allocationSha'))
+            and all(type(request[k]) is int and request[k] > 0 for k in ('leaseRevision', 'fencingToken')),
+            'invalid_request')
+    lease_name = root.name + '.json'
+    dest = primary / BOOTSTRAP_RECEIPT
+    with (allocation.allocation_lock(common) if apply else nullcontext()), \
+            store.directory(primary / '.subactor/leases') as (fd, anchored), \
+            (store.lease_lock(fd, lease_name, anchored) if apply else nullcontext(anchored)) as verify, \
+            store.directory(dest.parent) as (rfd, verify_receipts):
+        args = (root, primary, common, request, actor, session)
+        snapshot = _observe_base(*args)
+        original, refreshed, journal, proof = snapshot
+        current = store.read_at(rfd, dest.name, private=True)
+        try:
+            require(raw(journal) == proof, 'base_request_changed')
+            require(current in (original, refreshed), 'primary_receipt_changed')
+        except FileNotFoundError:
+            require(current == original, 'original_receipt_required')
+        result = {'status': 'planned', 'baseSha': request['headSha'], 'grantsAuthority': False}
+        if not apply:
+            return result
+        with store.directory(journal.parent, create=True) as (jfd, verify_journal):
+            try:
+                require(store.read_at(jfd, journal.name, private=True) == proof, 'base_request_changed')
+            except FileNotFoundError:
+                store.atomic_at(jfd, journal.name, proof, exclusive=True)
+            require(_observe_base(*args) == snapshot and store.decode(raw(path)) == request,
+                    'base_observation_changed')
+            verify(); verify_receipts(); verify_journal()
+            require(store.read_at(jfd, journal.name, private=True) == proof
+                    and store.read_at(rfd, dest.name, private=True) == current
+                    and sha(store.read_at(fd, lease_name, private=True)) == request['leaseSha256'],
+                    'base_cas_changed')
+            if current == original:
+                store.atomic_at(rfd, dest.name, refreshed)
+            require(store.read_at(rfd, dest.name, private=True) == refreshed, 'receipt_write_changed')
+        return dict(result, status='revalidated', evidence=str(journal))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root', type=Path, required=True)
@@ -657,12 +811,16 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--first-adoption', action='store_true',
                       help='Reconcile installer control paths on an unmaterialized first native ticket.')
+    mode.add_argument('--revalidate-base', action='store_true',
+                      help='Revalidate an active first adoption after an exact upstream fast-forward.')
     mode.add_argument('--refresh-checksums', action='store_true',
                       help='Refresh SHA256SUMS entries strictly for files inside an active first adoption.')
     parser.add_argument('--apply', action='store_true')
     args = parser.parse_args()
     try:
-        if args.first_adoption:
+        if args.revalidate_base:
+            reconcile = revalidate_base
+        elif args.first_adoption:
             reconcile = amend_first_adoption
         elif args.refresh_checksums:
             reconcile = amend_checksum_refresh

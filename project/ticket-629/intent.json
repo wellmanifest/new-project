@@ -1,0 +1,77 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-629",
+  "summary": "Revalidate an active first adoption after main advances (PLF-44841)",
+  "workstream": "governance",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-629/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "scripts/bootstrap_packaging_scope.py",
+    "tests/bootstrap_packaging_scope_test.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "5d9937c545938cc5a057f5195ad4984a027bd7ed",
+    "targetBranch": "main",
+    "outcome": "Revalidate an active first adoption after main advances (PLF-44841)",
+    "nonGoals": [
+      "Keep Git operations, first adoption upgrades and target edits outside this controller.",
+      "No changes to the overlap checker, lease, allocator or publication rules."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 20,
+    "budgets": {
+      "maxImplementationFiles": 2,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 1,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Revalidate a verified installer payload inside the existing controller. Retain the original ticket receipt, scope and immutable allocation head.",
+      "components": [
+        {
+          "name": "governance",
+          "paths": [
+            "scripts/bootstrap_packaging_scope.py",
+            "tests/bootstrap_packaging_scope_test.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [
+        "Add --revalidate-base to the existing bootstrap scope command."
+      ],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Restore accepted base 5d9937c545938cc5a057f5195ad4984a027bd7ed; revert pull request if verification fails."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "./project/governance-check.sh",
+          "python tests/bootstrap_packaging_scope_test.py"
+        ],
+        "evidence": "Governance gate and targeted ticket verification pass."
+      }
+    ]
+  }
+}
