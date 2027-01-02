@@ -1,0 +1,91 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-621",
+  "summary": "Bound Git subprocesses for repeated squash receipt checks in a single activity inspection",
+  "workstream": "governance",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P1",
+    "origin": "regression"
+  },
+  "allowedPaths": [
+    "project/ticket-621/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "scripts/ticket_activity.py",
+    "packages/wellman/src/wellman/_bundled/ticket_activity.py",
+    "tests/ticket_activity_batch_test.py",
+    "tests/governance_activity_performance_test.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "d13af7cd61799e15d7fe95ab89e353940689804a",
+    "targetBranch": "main",
+    "outcome": "Bound Git subprocesses for repeated squash receipt checks in a single activity inspection",
+    "nonGoals": [
+      "Out-of-scope changes outside the declared ticket paths."
+    ],
+    "complexity": "XS",
+    "estimatedMinutes": 10,
+    "budgets": {
+      "maxImplementationFiles": 30,
+      "maxAffectedComponents": 3,
+      "maxPublicInterfaceChanges": 3,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Bounded delivery scaffold for ticket-621 (governance); refine before implementation if scope expands.",
+      "components": [
+        {
+          "name": "governance",
+          "paths": [
+            "scripts/ticket_activity.py",
+            "packages/wellman/src/wellman/_bundled/ticket_activity.py",
+            "tests/ticket_activity_batch_test.py",
+            "tests/governance_activity_performance_test.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Restore accepted base d13af7cd61799e15d7fe95ab89e353940689804a; revert pull request if verification fails."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "./project/governance-check.sh"
+        ],
+        "evidence": "Build a deterministic offline fixture with a substantial mix of single-commit squash receipts, multi-commit rewrites, ordinary merges and invalid subjects. Compare the full decisions and reasons against the existing uncached path and count child Git calls for both. Identify the dominant repeated operation in the real inspection path. Do not rely on wall time or on the number of receipts alone. (verified with governance gate)."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "./project/governance-check.sh"
+        ],
+        "evidence": "Reduce redundant Git work for the measured case inside a single trusted inspection. Preserve all exact head, ancestry, patch, branch advancement, root, ref and freshness checks and the second observation before accepting inactivity. Never share decisions between repositories, worktrees, operations or runs. Fail closed on missing objects, query failures and changed evidence. No persistent cache, time-limit increase or bypass. (verified with governance gate)."
+      },
+      {
+        "criterion": "AC-03",
+        "commands": [
+          "./project/governance-check.sh"
+        ],
+        "evidence": "Verify unchanged verdicts for negative and race fixtures, enforce a measurable subprocess bound, and include the existing activity, overlap and governance suites. Keep the bundled copy byte-identical by the supported process. No changes to live installations, leases, approvals or production. (verified with governance gate)."
+      }
+    ]
+  }
+}

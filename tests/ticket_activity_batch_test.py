@@ -57,6 +57,107 @@ class BatchTests(unittest.TestCase):
     def resolve(self, index=0):
         return activity.resolve(self.root, self.tickets[index], {'IN_PROGRESS'})
 
+    def _single_receipt(self, *, index_only=False):
+        """One detached source, one newer base, and two ordinary receipts."""
+        def deliver(index):
+            (self.root / 'project/TICKETS.md').write_text(index)
+            if not index_only:
+                (self.root / 'payload.bin').write_bytes(b'\0binary\xff')
+            self.git('add', '.')
+            self.git('commit', '-qm', index)
+            return self.git('rev-parse', 'HEAD')
+
+        self.git('switch', '-qc', 'ticket/003-work', self.head)
+        head = deliver('source index')
+        self.git('switch', '-q', 'main')
+        terminal = deliver('published index')
+        data = json.loads(self.registry.read_text())
+        data['receipts'][0]['terminalSha'] = self.head
+        data['receipts'][2].update(headSha=head, terminalSha=terminal)
+        self.registry.write_text(json.dumps(data))
+        return head, terminal
+
+    def _inspect_three(self):
+        with activity.ActivityReadBatch(self.root):
+            return [self.resolve(i) for i in range(3)]
+
+    def test_single_rewrite_checks_binary_patch_and_reactivated_branch(self):
+        self._single_receipt()
+        plain = [self.resolve(i) for i in range(3)]
+        self.assertEqual(self._inspect_three(), plain)
+        self.assertEqual(plain[2].reason, 'verified-terminal')
+        self.git('switch', '-q', 'ticket/003-work')
+        self.git('commit', '--allow-empty', '-qm', 'more work')
+        self.assertEqual(self._inspect_three(), [self.resolve(i) for i in range(3)])
+        self.assertTrue(self._inspect_three()[2].active)
+
+    def test_root_receipt_falls_back_to_the_full_history(self):
+        head, _ = self._single_receipt()
+        data = json.loads(self.registry.read_text())
+        data['receipts'][2]['terminalSha'] = self.head  # The root has no parent.
+        self.registry.write_text(json.dumps(data))
+        ordinary = self.resolve(2)
+        self.assertTrue(ordinary.active)
+        with patch.object(activity, '_rebased_patch_series', wraps=activity._rebased_patch_series) as full:
+            self.assertEqual(self._inspect_three()[2], ordinary)
+        full.assert_called_once_with(self.root, head, self.head)
+
+    def test_empty_patches_are_not_proof_even_when_both_indexes_changed(self):
+        self._single_receipt(index_only=True)
+        self.assertTrue(self.resolve(2).active)
+        self.assertEqual(self._inspect_three()[2], self.resolve(2))
+
+    def test_rewrite_parent_observation_must_be_repeated_on_exit(self):
+        self._single_receipt()
+        real = activity._run_git
+        reads = []
+
+        def change_on_reread(root, *args, **kwargs):
+            result = real(root, *args, **kwargs)
+            if '--no-walk=unsorted' in args:
+                reads.append(args)
+                if len(reads) == 2:
+                    return ''
+            return result
+
+        with patch.object(activity, '_run_git', side_effect=change_on_reread):
+            with self.assertRaisesRegex(activity.ActivityError, 'Git state changed'):
+                self._inspect_three()
+        self.assertEqual(len(reads), 2)
+        self.assertEqual(reads[0], reads[1])
+        self.assertIsNone(activity._READ_BATCH.get())
+        self.assertFalse(self._inspect_three()[2].active)
+
+    def test_paired_proof_rejects_failed_queries_and_unbound_patch_ids(self):
+        head, terminal = self._single_receipt()
+        real = subprocess.run
+        digest = 'b' * 40
+        wrong = f'{digest} {terminal}\n{digest} {head}\n'.encode()
+
+        def run(args, **kw):
+            if verb in args and (verb == 'patch-id' or '--no-walk=unsorted' in args):
+                calls.append(args)
+                return subprocess.CompletedProcess(args, code, output, b'')
+            return real(args, **kw)
+
+        for verb, code, output in (
+            ('rev-list', 1, ''),
+            ('rev-list', 0, f'{terminal} {self.terminal}\n{head} {self.head}\n'),
+            ('rev-list', 0, f'{head} bad\n{terminal} {self.terminal}\n'),
+            ('rev-list', 0, f'{head} {self.head}\n{terminal} bad\n'),
+            ('show', 1, b''),
+            ('patch-id', 1, wrong),
+            ('patch-id', 0, wrong),
+            ('patch-id', 0, f'bad {head}\nbad {terminal}\n'.encode()),
+            ('patch-id', 0, f'{digest} {head}\nbad {terminal}\n'.encode()),
+            ('patch-id', 0, f'{digest} {head}\n'.encode()),
+        ):
+            calls = []
+            with self.subTest(verb=verb, code=code, output=output):
+                with patch.object(activity.subprocess, 'run', side_effect=run):
+                    self.assertTrue(self._inspect_three()[2].active)
+                self.assertTrue(calls)
+
     def test_batch_parity_and_subprocess_bound(self):
         with patch.object(activity.subprocess, 'run', wraps=subprocess.run) as calls:
             ordinary = [self.resolve(i) for i in range(len(self.tickets))]
