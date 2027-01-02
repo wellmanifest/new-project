@@ -660,7 +660,7 @@ class LatePrCheck(unittest.TestCase):
     def activity(self):
         return ticket_activity.resolve(self.root, self.ticket, {"IN_PROGRESS"})
 
-    def gate(self, *args):
+    def gate_report(self, *args):
         env = {k: v for k, v in os.environ.items()
                if k in {"HOME", "PATH", "TMPDIR", "TEMP", "TMP", "SYSTEMROOT", "LANG", "USERPROFILE"}}
         result = subprocess.run([
@@ -670,7 +670,221 @@ class LatePrCheck(unittest.TestCase):
             "--base", self.base, "--format", "json", *args,
         ], cwd=self.root, env={**env, **self.env}, text=True, capture_output=True)
         self.assertIn(result.returncode, (0, 1), result.stderr)
-        return [r["code"] for r in json.loads(result.stdout)["findings"] if r["severity"] == "error"]
+        return json.loads(result.stdout)
+
+    def gate(self, *args):
+        return [r["code"] for r in self.gate_report(*args)["findings"] if r["severity"] == "error"]
+
+    def direct_squash(self, *, delivery=False):
+        """Use an explicit detached head, a real disjoint parent and a single-parent squash."""
+        if not delivery:
+            del self.intent["delivery"]
+            (self.ticket / "intent.json").write_text(json.dumps(self.intent))
+            self.git("add", "project/ticket-001/intent.json")
+        self.tree = self.git("write-tree").strip()
+        self.head = self.commit_tree(self.tree, self.base, message="Direct feature ticket-001")
+        self.synthetic = self.commit_tree(self.tree, self.base, self.head, message="Event only")
+        self.git("checkout", "-q", "--detach", self.head)
+        self.git("update-ref", "-d", "refs/heads/" + self.branch)
+        blob = self.git("rev-parse", self.head + ":src/feature.txt").strip()
+
+        def plus_other(tree):
+            self.git("read-tree", tree)
+            self.git("update-index", "--add", "--cacheinfo", "100644", blob, "parallel.txt")
+            return self.git("write-tree").strip()
+
+        self.prior = self.commit_tree(plus_other(self.base), self.base, message="Separate change")
+        self.landed_tree = plus_other(self.head)
+        self.published = self.commit_tree(self.landed_tree, self.prior, message="Squash ticket-001")
+        self.git("read-tree", self.head)
+        self.git("update-ref", self.remote, self.published)
+        self.event["pull_request"]["head"]["sha"] = self.head
+        self.event["pull_request"]["merge_commit_sha"] = self.env["GITHUB_SHA"] = self.synthetic
+        self.event_file.write_text(json.dumps(self.event))
+        self.assertEqual("", self.git("status", "--porcelain", "--untracked-files=all"))
+
+    def direct_failure(self, *args):
+        data = self.gate_report("--actor", "ci", "--head", self.head, *args)
+        self.assertEqual("failed", data["status"])
+        self.assertFalse(data["grants_execution_authority"])
+        finding, = [f for f in data["findings"] if f["code"] == "GOV-TICKET-001"]
+        self.assertEqual("error", finding["severity"])
+        self.assertEqual(["src/feature.txt"], finding["paths"])
+        return finding
+
+    def test_direct_late_squash_explains_inactivity_without_changing_the_gate(self):
+        self.direct_squash()
+        for tip in (self.base, self.prior):
+            self.git("update-ref", self.remote, tip)
+            self.assertTrue(self.activity().active)
+            self.assertNotIn("GOV-TICKET-001", self.gate("--actor", "ci", "--head", self.head))
+        self.git("update-ref", self.remote, self.published)
+        self.assertEqual("delivery-on-target", self.activity().reason)
+        finding = self.direct_failure()
+        self.assertEqual({
+            "reason": "direct-head-squash-on-target", "ticket": "ticket-001",
+            "baseSha": self.base, "headSha": self.head, "targetParentSha": self.prior,
+            "targetSha": self.published, "grantsAuthority": False,
+        }, finding["evidence"])
+        self.assertNotIn("Create the next", finding["remediation"])
+        self.assertIn("independent", finding["remediation"])
+        self.assertFalse(self.activity().active)
+        self.assertFalse(self.registry.exists())
+        self.assertEqual("", self.git("status", "--porcelain", "--untracked-files=all"))
+
+    def test_direct_head_with_delivery_cannot_become_historical_selection(self):
+        self.direct_squash(delivery=True)
+        self.assertFalse(self.activity().active)
+        self.assertEqual("direct-head-squash-on-target", self.direct_failure()["evidence"].get("reason"))
+        self.assertIsNone(self.evidence("--actor", "ci", "--head", self.head))
+        output = self.root.parent / "subject"
+        self.assertFalse(self.direct_failure("--resolved-ticket-output", str(output))["evidence"])
+        self.assertFalse(output.exists())
+
+    def test_ordinary_missing_ticket_still_requires_a_new_ticket(self):
+        self.direct_squash()
+        self.git("read-tree", self.head)
+        self.git("rm", "-rq", "--cached", "project/ticket-001")
+        no_ticket = self.commit_tree(self.git("write-tree").strip(), self.base, message="No carrier")
+        self.git("read-tree", self.head)
+        self.git("checkout", "-q", "--detach", no_ticket)
+        self.head = self.event["pull_request"]["head"]["sha"] = no_ticket
+        self.event_file.write_text(json.dumps(self.event))
+        finding = self.direct_failure()
+        self.assertFalse(finding["evidence"])
+        self.assertIn("Create the next", finding["remediation"])
+
+    def direct_diagnosis(self, *extra, changed=None, records=None):
+        config = json.loads((self.root / "governance/manifest.hub.json").read_bytes())["ticket"]
+        args = governance.parse_args(["--base", self.base, "--head", self.head, "--actor", "ci", *extra])
+        if records is None:
+            records = governance.load_ticket_records([self.ticket], config)
+        if changed is None:
+            changed = governance.changed_paths(self.root, self.base, self.head, [])
+        finding = governance.Finding("GOV-TICKET-001", "error", "unchanged", "original", ["src/feature.txt"])
+        with patch.dict(os.environ, self.env):
+            governance.explain_direct_squash(args, self.root, config, records, changed, self.base, finding)
+        self.assertEqual(("GOV-TICKET-001", "error", "unchanged", ["src/feature.txt"]),
+                         (finding.code, finding.severity, finding.message, finding.paths))
+        if not finding.evidence:
+            self.assertEqual("original", finding.remediation)
+        return finding.evidence
+
+    def test_direct_diagnosis_requires_exact_input_event_and_carrier(self):
+        self.direct_squash()
+        self.assertTrue(self.direct_diagnosis())
+        for args in (("--actor", "agent"), ("--actor", "human"), ("--enforce-approval",),
+                     ("--approved-ticket", "ticket-001"), ("--expected-head", self.head),
+                     ("--changed-file", "src/feature.txt"), ("--infer-ticket-base",),
+                     ("--head", "HEAD"), ("--head", self.synthetic), ("--base", self.prior)):
+            with self.subTest(args=args):
+                self.assertFalse(self.direct_diagnosis(*args))
+        for key, value in (("GITHUB_REF", "refs/pull/42/merge"), ("GITHUB_SHA", self.prior),
+                           ("GITHUB_REPOSITORY", "other/repo"), ("GITHUB_HEAD_REF", "ticket/002-other"),
+                           ("GITHUB_EVENT_NAME", "pull_request_target"), ("GITHUB_ACTIONS", "false")):
+            with self.subTest(key=key), patch.dict(self.env, {key: value}):
+                self.assertFalse(self.direct_diagnosis())
+        event = json.dumps(self.event)
+        for data in ("{}", event.replace(self.base, self.prior), event.replace(self.head, self.prior),
+                     event.replace('"' + self.synthetic + '"', "null"), '{"number":42,' + event[1:]):
+            with self.subTest(data=data[:60]):
+                self.event_file.write_text(data)
+                self.assertFalse(self.direct_diagnosis())
+        self.event_file.write_text(event)
+        config = json.loads((self.root / "governance/manifest.hub.json").read_bytes())["ticket"]
+        record, = governance.load_ticket_records([self.ticket], config)
+        changed = governance.changed_paths(self.root, self.base, self.head, [])
+        self.assertFalse(self.direct_diagnosis(changed=changed[:-1]))
+        self.assertFalse(self.direct_diagnosis(changed=changed + ["project/ticket-002/README.md"]))
+        self.assertFalse(self.direct_diagnosis(records=[record, record]))
+        for changes in ({"ticket": "ticket-002"}, {"delivery": None}, {"allowedPaths": ["other"]},
+                        {"summary": "different"}, {"delivery": {"targetBranch": "main", "acceptedBaseSha": self.prior}}):
+            with self.subTest(keys=changes.keys()):
+                self.assertFalse(self.direct_diagnosis(records=[replace(record, intent={**record.intent, **changes})]))
+        self.assertTrue(self.direct_diagnosis())
+        self.git("remote", "set-url", "origin", "https://github.com/other/repo.git")
+        self.assertFalse(self.direct_failure()["evidence"])
+
+    def test_direct_diagnosis_rejects_similar_or_later_integrations(self):
+        self.direct_squash()
+        blob = self.git("rev-parse", self.head + ":src/feature.txt").strip()
+        for mode, name in (("100755", "src/feature.txt"), ("100644", "project/ticket-001/intent.json"),
+                           ("100644", "project/ticket-001/README.md"), ("100644", "extra.txt")):
+            with self.subTest(name=name):
+                self.git("read-tree", self.landed_tree)
+                self.git("update-index", "--add", "--cacheinfo", mode, blob, name)
+                changed = self.commit_tree(self.git("write-tree").strip(), self.prior, message="Different squash")
+                self.git("read-tree", self.head)
+                self.git("update-ref", self.remote, changed)
+                self.assertFalse(self.direct_diagnosis())
+        self.git("update-ref", self.remote, self.published)
+        self.git("replace", self.synthetic, self.head)
+        self.assertFalse(self.direct_diagnosis())
+        self.git("replace", "-d", self.synthetic)
+        self.assertTrue(self.direct_diagnosis())
+        touched = self.commit_tree(self.landed_tree, self.prior, message="Earlier overlapping change")
+        restored = self.commit_tree(self.prior + "^{tree}", touched, message="Restore")
+        for parents in ((self.prior, self.head), (self.published,), (restored,)):
+            tip = self.commit_tree(self.landed_tree, *parents, message="Not a unique first delivery")
+            self.git("update-ref", self.remote, tip)
+            self.assertFalse(self.direct_diagnosis())
+        self.git("update-ref", "-d", self.remote)
+        self.assertFalse(self.direct_diagnosis())
+        self.git("update-ref", self.remote, self.published)
+        self.assertTrue(self.direct_diagnosis())
+
+    def test_direct_diagnosis_rejects_changed_or_unreliable_checkout(self):
+        self.direct_squash()
+        self.git("checkout", "-qb", "attached")
+        self.assertFalse(self.direct_diagnosis())
+        advanced = self.commit_tree(self.tree, self.head, message="Later identical checkout")
+        self.git("checkout", "-q", "--detach", advanced)
+        self.assertFalse(self.direct_diagnosis())
+        self.git("checkout", "-q", "--detach", self.head)
+        self.assertTrue(self.direct_diagnosis())
+        self.git("update-index", "--assume-unchanged", "src/feature.txt")
+        (self.root / "src/feature.txt").write_text("dirty")
+        self.assertEqual("", self.git("status", "--porcelain"))
+        self.assertFalse(self.direct_diagnosis())
+        self.git("update-index", "--no-assume-unchanged", "src/feature.txt")
+        self.assertFalse(self.direct_diagnosis())
+        self.git("add", "src/feature.txt")
+        self.assertFalse(self.direct_diagnosis())
+        self.git("restore", "--source=HEAD", "--staged", "--worktree", "src/feature.txt")
+        self.assertTrue(self.direct_diagnosis())
+        self.registry.parent.mkdir(parents=True, exist_ok=True)
+        self.registry.write_text(json.dumps({
+            "schema": "new-project.terminal-receipt-registry/v1",
+            "repositoryRef": ticket_activity.repository_ref(self.root), "receipts": [],
+        }))
+        before = self.registry.read_bytes()
+        self.assertFalse(self.direct_diagnosis())
+        self.assertEqual(before, self.registry.read_bytes())
+
+    def test_direct_diagnosis_rechecks_the_event_and_target(self):
+        self.direct_squash()
+        original = governance.git_output
+
+        def observing(root, args):
+            result = original(root, args)
+            if args[0] == "status":
+                self.git("update-ref", self.remote, self.prior)
+            return result
+
+        with patch.object(governance, "git_output", side_effect=observing):
+            self.assertFalse(self.direct_diagnosis())
+        self.git("update-ref", self.remote, self.published)
+        self.assertTrue(self.direct_diagnosis())
+        original_event = governance._synthetic_pr_event
+
+        def stale(*args, **kwargs):
+            result = original_event(*args, **kwargs)
+            self.event_file.write_text("{}")
+            return result
+
+        with patch.object(governance, "_synthetic_pr_event", side_effect=stale):
+            self.assertFalse(self.direct_diagnosis())
+
 
     def test_exact_published_synthetic_checkout_validates_without_restoring_ownership(self):
         self.git("update-ref", self.remote, self.base)
