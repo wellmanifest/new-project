@@ -494,5 +494,341 @@ class NativeGovernancePredicateTest(unittest.TestCase):
         self.assertNotIn("'ls-tree', base, '--', '.governance'", split)
 
 
+class ChecksumRefreshScopeTest(unittest.TestCase):
+    """PLF-44839: bounded SHA256SUMS scoping and refresh for first adoptions."""
+
+    def setUp(self):
+        self.fixture = fixtures.BootstrapTest()
+        with redirect_stdout(io.StringIO()):
+            self.fixture.setUp()
+        self.addCleanup(self.fixture.doCleanups)
+        self.primary = self.fixture.target
+        self.git = lambda *args: self.fixture.command(self.primary, 'git', *args).stdout.strip()
+        self.git('reset', '--hard', 'HEAD')
+        self.git('clean', '-fdx')
+        (self.primary / 'Dockerfile').write_text('FROM python:3.13-slim\n')
+        (self.primary / 'compose.yaml').write_text('services:\n  app:\n    image: python:3.13-slim\n')
+        (self.primary / '.gitignore').write_text('__pycache__/\n')
+        (self.primary / 'README.md').write_text('# Unrelated\n')
+        self.order = ['Dockerfile', 'compose.yaml', '.gitignore', 'README.md']
+        self.base_sums = self._format_sums(self.primary, self.order)
+        (self.primary / 'SHA256SUMS').write_bytes(self.base_sums)
+        self.git('add', *self.order, 'SHA256SUMS')
+        self.git('commit', '--quiet', '-m', 'Initial files with SHA256SUMS')
+        self.head = self.git('rev-parse', 'HEAD')
+        package_files = (
+            'scripts/bootstrap_packaging_scope.py',
+            'scripts/governance_check.py',
+            'governance/package-manifest.json',
+            'VERSION',
+            'governance/manifest.default.json',
+            'governance/manifest.hub.json',
+            'packages/wellman/pyproject.toml',
+        )
+        for name in package_files:
+            shutil.copy2(ROOT / name, self.fixture.source / name)
+        self.fixture.command(self.fixture.source, 'git', 'add', *package_files)
+        self.fixture.command(self.fixture.source, 'git', 'commit', '--quiet', '--allow-empty', '-m', 'Checksum controller fixture')
+        self.revision = self.fixture.command(self.fixture.source, 'git', 'rev-parse', 'HEAD').stdout.strip()
+        self.install(self.primary)
+        receipt = json.loads((self.primary / '.subactor/receipts/bootstrap-adoption.json').read_text())
+        args = [
+            'bash', './project/new-ticket.sh', '--title', 'Checksum fixture', '--agent', 'fixture',
+            '--writer-actor', 'agent:fixture', '--writer-session', 'checksum-test',
+            '--workstream', 'governance', '--worktree-slug', 'checksum-fixture',
+            '--bootstrap-adoption-digest', self.fixture.checksum(),
+        ]
+        for name in receipt['files']:
+            args += ['--path', name]
+        self.fixture.command(self.primary, *args)
+        self.root = self.primary / '.worktrees/ticket-001--checksum-fixture'
+        self.install(self.root)
+        self.intent = self.root / 'project/ticket-001/intent.json'
+        value = json.loads(self.intent.read_text())
+        value['delivery'] = {
+            'acceptedBaseSha': self.head,
+            'targetBranch': 'main',
+            'standardAdoption': {
+                'sourceRepository': 'wellmanifest/new-project',
+                'fromRevision': None,
+                'toRevision': self.revision,
+            },
+        }
+        self.intent.write_text(json.dumps(value, indent=2) + '\n')
+        self.lease = self.primary / '.subactor/leases/ticket-001--checksum-fixture.json'
+        self.receipt = self.root / '.subactor/receipts/bootstrap-adoption.json'
+        self.scope_request_path = self.fixture.base / 'checksum-scope-request.json'
+        self.refresh_request_path = self.fixture.base / 'checksum-refresh-request.json'
+
+    @staticmethod
+    def sha(path):
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+
+    @staticmethod
+    def _format_sums(root, names):
+        return ''.join(
+            f'{hashlib.sha256((root / name).read_bytes()).hexdigest()}  {name}\n'
+            for name in names
+        ).encode('utf-8')
+
+    def install(self, root):
+        for name in ('VERSION', 'CHANGELOG.md', 'TODO.md', 'project/TICKETS.md'):
+            p = root / name
+            if not p.exists():
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text('0.1.0\n' if name == 'VERSION' else '# Fixture\n')
+        args = ['adopter', '--target-root', str(root), '--source-revision', self.revision,
+                '--migrate-wellman-scaffold', '--upgrade']
+        with patch.object(sys, 'argv', args), patch.object(self.fixture.adopter, 'verify_publication_evidence'), redirect_stdout(io.StringIO()):
+            self.assertEqual(self.fixture.adopter.main(), 0)
+
+    def module(self):
+        spec = importlib.util.spec_from_file_location('checksum_scope_controller', ROOT / 'scripts/bootstrap_packaging_scope.py')
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def governance_module(self):
+        spec = importlib.util.spec_from_file_location('checksum_gov_check', ROOT / 'scripts/governance_check.py')
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = module
+        spec.loader.exec_module(module)
+        return module
+
+    def _add_scope(self, paths):
+        req = {
+            'schema': 'new-project.bootstrap-packaging-scope/v1',
+            'requestId': 'checksum-scope-1',
+            'ticket': 'ticket-001',
+            'headSha': self.head,
+            'paths': paths,
+            'leaseRevision': json.loads(self.lease.read_text())['leaseRevision'],
+            'fencingToken': json.loads(self.lease.read_text())['fencingToken'],
+            'leaseSha256': self.sha(self.lease),
+            'intentSha256': self.sha(self.intent),
+            'bootstrapReceiptSha256': self.sha(self.receipt),
+        }
+        self.scope_request_path.write_text(json.dumps(req))
+        return self.module().amend(self.root, self.scope_request_path, 'agent:fixture', 'checksum-test', apply=True)
+
+    def _refresh_request(self, **overrides):
+        lease = json.loads(self.lease.read_text())
+        req = {
+            'schema': 'new-project.bootstrap-checksum-refresh/v1',
+            'requestId': 'checksum-refresh-1',
+            'ticket': 'ticket-001',
+            'headSha': self.head,
+            'leaseRevision': lease['leaseRevision'],
+            'fencingToken': lease['fencingToken'],
+            'leaseSha256': self.sha(self.lease),
+            'intentSha256': self.sha(self.intent),
+            'bootstrapReceiptSha256': self.sha(self.receipt),
+            'originalChecksumsSha256': hashlib.sha256(self.base_sums).hexdigest(),
+        }
+        req.update(overrides)
+        self.refresh_request_path.write_text(json.dumps(req))
+        return req
+
+    def _modify_in_scope(self):
+        (self.root / 'Dockerfile').write_text('FROM python:3.13-slim@sha256:' + 'a' * 64 + '\n')
+        (self.root / 'compose.yaml').write_text('services:\n  app:\n    image: python:3.13-slim@sha256:' + 'b' * 64 + '\n')
+        (self.root / '.gitignore').write_text('__pycache__/\n/.worktrees/\n')
+
+    def test_adds_sha256sums_and_refreshes_only_in_scope_entries_idempotently(self):
+        self._add_scope(['Dockerfile', 'compose.yaml', 'SHA256SUMS'])
+        intent = json.loads(self.intent.read_text())
+        self.assertIn('SHA256SUMS', intent['allowedPaths'])
+        self._modify_in_scope()
+        self._refresh_request()
+        planned = self.module().amend_checksum_refresh(
+            self.root, self.refresh_request_path, 'agent:fixture', 'checksum-test', apply=False
+        )
+        self.assertEqual(planned['status'], 'planned')
+        self.assertFalse(planned['grantsAuthority'])
+        self.assertEqual((self.root / 'SHA256SUMS').read_bytes(), self.base_sums)
+
+        cli_plan = self.fixture.command(
+            self.root, sys.executable, '.governance/bootstrap_packaging_scope.py',
+            '--root', str(self.root), '--request', str(self.refresh_request_path),
+            '--actor', 'agent:fixture', '--session', 'checksum-test', '--refresh-checksums',
+        )
+        self.assertEqual(json.loads(cli_plan.stdout)['status'], 'planned')
+
+        refreshed = self.module().amend_checksum_refresh(
+            self.root, self.refresh_request_path, 'agent:fixture', 'checksum-test', apply=True
+        )
+        self.assertEqual(refreshed['status'], 'refreshed')
+        self.assertFalse(refreshed['grantsEditAuthority'])
+        self.assertFalse(refreshed['grantsMergeAuthority'])
+        self.assertTrue(Path(refreshed['receipt']).is_file())
+        expected = self._format_sums(self.root, self.order)
+        self.assertEqual((self.root / 'SHA256SUMS').read_bytes(), expected)
+
+        old_lines = self.base_sums.decode('utf-8').splitlines()
+        new_lines = expected.decode('utf-8').splitlines()
+        self.assertEqual([ln.split('  ', 1)[1] for ln in new_lines], self.order)
+        self.assertEqual(new_lines[3], old_lines[3])  # README.md untouched
+        self.assertNotEqual(new_lines[0], old_lines[0])
+        self.assertNotEqual(new_lines[1], old_lines[1])
+        self.assertNotEqual(new_lines[2], old_lines[2])
+
+        replay = self.module().amend_checksum_refresh(
+            self.root, self.refresh_request_path, 'agent:fixture', 'checksum-test', apply=True
+        )
+        self.assertEqual(replay['writerEnvironment'], refreshed['writerEnvironment'])
+
+    def test_rejects_sha256sums_without_adoption_overlap(self):
+        (self.primary / 'SHA256SUMS').write_bytes(self._format_sums(self.primary, ['README.md']))
+        self.git('add', 'SHA256SUMS')
+        self.git('-c', 'core.hooksPath=/dev/null', 'commit', '--quiet', '-m', 'Unrelated SHA256SUMS')
+        new_head = self.git('rev-parse', 'HEAD')
+        self.head = new_head
+        # Re-bind intent/lease/receipt head to test the overlap rule directly.
+        intent = json.loads(self.intent.read_text())
+        intent['delivery']['acceptedBaseSha'] = new_head
+        self.intent.write_text(json.dumps(intent, indent=2) + '\n')
+        lease = json.loads(self.lease.read_text())
+        lease['headSha'] = new_head
+        self.lease.write_text(json.dumps(lease, indent=2) + '\n')
+        receipt = json.loads(self.receipt.read_text())
+        receipt['baseSha'] = new_head
+        self.receipt.write_text(json.dumps(receipt, indent=2) + '\n')
+        self.fixture.command(self.root, 'git', 'reset', '--soft', new_head)
+        self.fixture.command(self.root, 'git', 'checkout', new_head, '--', 'SHA256SUMS')
+        receipt = json.loads(self.receipt.read_text())
+        receipt['baseSha'] = new_head
+        self.receipt.write_text(json.dumps(receipt, indent=2) + '\n')
+        with self.assertRaisesRegex(PermissionError, 'checksum_inventory_not_affected_by_adoption'):
+            self._add_scope(['SHA256SUMS'])
+
+    def test_rejects_malformed_extra_missing_reordered_and_forged_checksums(self):
+        self._add_scope(['Dockerfile', 'compose.yaml', 'SHA256SUMS'])
+        self._modify_in_scope()
+        self._refresh_request()
+        valid_lines = self._format_sums(self.root, self.order).decode('utf-8').splitlines()
+        bad_contents = [
+            b'not-a-checksum-line\n',
+            ('\n'.join(valid_lines + ['0' * 64 + '  extra.txt']) + '\n').encode('utf-8'),
+            ('\n'.join(valid_lines[:-1]) + '\n').encode('utf-8'),
+            ('\n'.join([valid_lines[1], valid_lines[0], valid_lines[2], valid_lines[3]]) + '\n').encode('utf-8'),
+            ('\n'.join(['0' * 64 + '  Dockerfile'] + valid_lines[1:]) + '\n').encode('utf-8'),
+        ]
+        for payload in bad_contents:
+            with self.subTest(payload=payload[:40]):
+                (self.root / 'SHA256SUMS').write_bytes(payload)
+                with self.assertRaisesRegex(PermissionError, 'checksum_inventory_unexpected_delta'):
+                    self.module().amend_checksum_refresh(
+                        self.root, self.refresh_request_path, 'agent:fixture', 'checksum-test', apply=True
+                    )
+        (self.root / 'SHA256SUMS').write_bytes(self.base_sums)
+
+    def test_rejects_unrelated_file_change_and_symlink_targets(self):
+        self._add_scope(['Dockerfile', 'compose.yaml', 'SHA256SUMS'])
+        self._modify_in_scope()
+        self._refresh_request()
+        readme = self.root / 'README.md'
+        original_readme = readme.read_bytes()
+        readme.write_text('# Changed unrelated\n')
+        with self.assertRaisesRegex(PermissionError, 'unrelated_checksum_target_changed'):
+            self.module().amend_checksum_refresh(
+                self.root, self.refresh_request_path, 'agent:fixture', 'checksum-test', apply=True
+            )
+        readme.write_bytes(original_readme)
+
+        sums = self.root / 'SHA256SUMS'
+        sums.unlink()
+        sums.symlink_to(self.fixture.base / 'fake-sums')
+        with self.assertRaises(OSError):
+            self.module().amend_checksum_refresh(
+                self.root, self.refresh_request_path, 'agent:fixture', 'checksum-test', apply=True
+            )
+        sums.unlink()
+        sums.write_bytes(self.base_sums)
+
+        dockerfile = self.root / 'Dockerfile'
+        saved_docker = dockerfile.read_bytes()
+        dockerfile.unlink()
+        external = self.fixture.base / 'external-dockerfile'
+        external.write_bytes(saved_docker)
+        dockerfile.symlink_to(external)
+        with self.assertRaisesRegex(PermissionError, 'checksum_target_symlink_forbidden'):
+            self.module().amend_checksum_refresh(
+                self.root, self.refresh_request_path, 'agent:fixture', 'checksum-test', apply=True
+            )
+        dockerfile.unlink()
+        dockerfile.write_bytes(saved_docker)
+
+    def test_rejects_stale_cas_expired_foreign_and_concurrent_changes(self):
+        self._add_scope(['Dockerfile', 'compose.yaml', 'SHA256SUMS'])
+        self._modify_in_scope()
+        for overrides in (
+            {'originalChecksumsSha256': '0' * 64},
+            {'headSha': '0' * 40},
+            {'leaseSha256': '0' * 64},
+            {'leaseRevision': 99},
+            {'fencingToken': 99},
+        ):
+            with self.subTest(overrides=overrides):
+                self._refresh_request(**overrides)
+                with self.assertRaises((PermissionError, ValueError)):
+                    self.module().amend_checksum_refresh(
+                        self.root, self.refresh_request_path, 'agent:fixture', 'checksum-test', apply=True
+                    )
+        self._refresh_request()
+        with self.assertRaisesRegex(PermissionError, 'current_owner_required'):
+            self.module().amend_checksum_refresh(
+                self.root, self.refresh_request_path, 'agent:other', 'checksum-test', apply=True
+            )
+        lease = json.loads(self.lease.read_text())
+        lease.update(issuedAt='2000-01-01T00:00:00Z', heartbeatAt='2000-01-01T00:00:00Z',
+                     expiresAt='2000-01-01T01:00:00Z')
+        self.lease.write_text(json.dumps(lease) + '\n')
+        self._refresh_request()
+        with self.assertRaisesRegex(PermissionError, 'live_owner_required'):
+            self.module().amend_checksum_refresh(
+                self.root, self.refresh_request_path, 'agent:fixture', 'checksum-test', apply=True
+            )
+
+    def test_governance_check_binds_sha256sums_only_when_exact(self):
+        self._add_scope(['Dockerfile', 'compose.yaml', 'SHA256SUMS'])
+        self._modify_in_scope()
+        self._refresh_request()
+        self.module().amend_checksum_refresh(
+            self.root, self.refresh_request_path, 'agent:fixture', 'checksum-test', apply=True
+        )
+        gov = self.governance_module()
+        manifest = json.loads((self.root / '.governance/manifest.json').read_text())
+        intent = json.loads(self.intent.read_text())
+        self.assertIn('SHA256SUMS', gov.atomic_adoption_binding_paths(self.root, manifest, intent))
+
+        valid_lines = (self.root / 'SHA256SUMS').read_text().splitlines()
+        bad_payloads = [
+            b'malformed\n',
+            ('\n'.join(valid_lines + ['0' * 64 + '  extra.txt']) + '\n').encode('utf-8'),
+            ('\n'.join(valid_lines[:-1]) + '\n').encode('utf-8'),
+            ('\n'.join([valid_lines[1], valid_lines[0], valid_lines[2], valid_lines[3]]) + '\n').encode('utf-8'),
+            ('\n'.join(['0' * 64 + '  Dockerfile'] + valid_lines[1:]) + '\n').encode('utf-8'),
+        ]
+        for payload in bad_payloads:
+            with self.subTest(payload=payload[:40]):
+                (self.root / 'SHA256SUMS').write_bytes(payload)
+                self.assertNotIn('SHA256SUMS', gov.atomic_adoption_binding_paths(self.root, manifest, intent))
+
+        (self.root / 'SHA256SUMS').write_text('\n'.join(valid_lines) + '\n')
+        (self.root / 'README.md').write_text('# Tampered\n')
+        self.assertNotIn('SHA256SUMS', gov.atomic_adoption_binding_paths(self.root, manifest, intent))
+        (self.root / 'README.md').write_text('# Unrelated\n')
+
+        sums = self.root / 'SHA256SUMS'
+        saved = sums.read_bytes()
+        external = self.fixture.base / 'ext-sums'
+        external.write_bytes(saved)
+        sums.unlink()
+        sums.symlink_to(external)
+        self.assertNotIn('SHA256SUMS', gov.atomic_adoption_binding_paths(self.root, manifest, intent))
+        sums.unlink()
+        sums.write_bytes(saved)
+
+
 if __name__ == '__main__':
     unittest.main()
