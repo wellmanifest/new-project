@@ -592,8 +592,8 @@ def _linear_series(root: Path, base: str, head: str) -> list[str] | None:
     return commits if previous == head else None
 
 
-def _stable_patch_id(payload: bytes, env: dict[str, str]) -> str | None:
-    """Return Git's stable patch identity for one non-empty diff payload."""
+def _identify_patches(payload: bytes, env: dict[str, str]) -> bytes:
+    """Keep the original commit IDs alongside Git's stable patch IDs."""
     identified = subprocess.run(
         ["git", "patch-id", "--stable"],
         input=payload,
@@ -602,9 +602,12 @@ def _stable_patch_id(payload: bytes, env: dict[str, str]) -> str | None:
         timeout=20,
         env=env,
     )
-    if identified.returncode:
-        return None
-    fields = identified.stdout.decode("utf-8", errors="strict").split()
+    return b"" if identified.returncode else identified.stdout
+
+
+def _stable_patch_id(payload: bytes, env: dict[str, str]) -> str | None:
+    """Return Git's stable patch identity for one non-empty diff payload."""
+    fields = _identify_patches(payload, env).decode("utf-8", errors="strict").split()
     return fields[0] if len(fields) >= 2 and SHA_RE.fullmatch(fields[0]) else None
 
 
@@ -614,20 +617,21 @@ def _stable_patch_id(payload: bytes, env: dict[str, str]) -> str | None:
 GENERATED_INDEX_PATHSPEC = ("--", ":(top)", ":(top,exclude)project/TICKETS.md")
 
 
-def _patch_id(root: Path, commit: str) -> str | None:
-    """Return Git's stable patch identity for one non-empty commit."""
-    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+def _show_patches(root: Path, env: dict[str, str], *commits: str) -> bytes | None:
+    """Use the same path filters and binary representation for both readers."""
+    order = ["--no-walk=unsorted"] if len(commits) > 1 else []
     shown = subprocess.run(
         [
             "git",
             "-C",
             str(root),
             "show",
+            *order,
             "--no-ext-diff",
             "--pretty=format:%H",
             "--binary",
             "--full-index",
-            commit,
+            *commits,
             *GENERATED_INDEX_PATHSPEC,
         ],
         capture_output=True,
@@ -635,9 +639,14 @@ def _patch_id(root: Path, commit: str) -> str | None:
         timeout=20,
         env=env,
     )
-    if shown.returncode:
-        return None
-    return _stable_patch_id(shown.stdout, env)
+    return None if shown.returncode else shown.stdout
+
+
+def _patch_id(root: Path, commit: str) -> str | None:
+    """Return Git's stable patch identity for one non-empty commit."""
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    shown = _show_patches(root, env, commit)
+    return None if shown is None else _stable_patch_id(shown, env)
 
 
 def _range_patch_id(root: Path, base: str, head: str) -> str | None:
@@ -696,7 +705,55 @@ def _squashed_patch(root: Path, head_sha: str, terminal_sha: str) -> bool:
     return original_id is not None and original_id == terminal_id
 
 
+def _single_rewrite(root: Path, head: str, terminal: str) -> bool | None:
+    """Prove the two one-commit ranges together, or defer to the full walk."""
+    batch = _READ_BATCH.get()
+    if batch is None or not batch.graphs:
+        return None
+
+    # Both parents are observed again at batch exit. If the sole parent of
+    # the unmerged head is already on the published parent, it is necessarily
+    # the merge base. Neither range can hide an intermediate commit.
+    pairs = _git(
+        root, "rev-list", "--no-walk=unsorted", "--parents", head, terminal, "--", check=False
+    ).splitlines()
+    if len(pairs) != 2:
+        return False
+    source, target = (row.split() for row in pairs)
+    if not source or not target or source[0] != head or target[0] != terminal:
+        return False
+    if len(source) != 2 or len(target) != 2:
+        return None
+    if not SHA_RE.fullmatch(source[1]) or not SHA_RE.fullmatch(target[1]):
+        return False
+    # Record the relation through the regular, revalidated ancestry path.
+    if not _ancestor(root, source[1], target[1]):
+        return None
+
+    return _same_patch_pair(root, head, terminal)
+
+
+def _same_patch_pair(root: Path, head: str, terminal: str) -> bool:
+    """Compare two stable Git patches without losing their commit bindings."""
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    shown = _show_patches(root, env, head, terminal)
+    if shown is None:
+        return False
+    rows = _identify_patches(shown, env).decode("ascii", errors="replace").splitlines()
+    if len(rows) != 2:
+        return False
+    left, right = (row.split() for row in rows)
+    if len(left) != 2 or len(right) != 2 or left[1] != head or right[1] != terminal:
+        return False
+    if not SHA_RE.fullmatch(left[0]) or not SHA_RE.fullmatch(right[0]):
+        return False
+    return left[0] == right[0] or _squashed_patch(root, head, terminal)
+
+
 def _rewritten_patch(root: Path, head_sha: str, terminal_sha: str) -> bool:
+    single = _single_rewrite(root, head_sha, terminal_sha)
+    if single is not None:
+        return single
     return _rebased_patch_series(root, head_sha, terminal_sha) or _squashed_patch(
         root, head_sha, terminal_sha
     )

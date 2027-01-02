@@ -1,5 +1,7 @@
 """Governance resolution shares observations and rejects invalidated inactivity."""
+from collections import Counter
 import itertools
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -36,6 +38,79 @@ class GovernanceActivityPerformanceTests(unittest.TestCase):
         self.assertLess(optimized, baseline // 2, (baseline, optimized))
         self.assertIsNone(activity._READ_BATCH.get())
         print(f"governance activity subprocesses: standalone={baseline}, batched={optimized}, tickets={len(self.tickets)}")
+
+    def _mixed_history(self):
+        """Create distinct heads and targets without checking out each branch."""
+        registry = json.loads(self.registry.read_text())
+        rows = registry["receipts"]
+        cases = ["merge"] * 2 + ["single"] * 12 + ["rebase", "squash", "changed", "missing"]
+        self.tickets = self.tickets[:len(cases)]
+        base = self.terminal
+        for index, kind in enumerate(cases):
+            def commit(tree, message, *parents):
+                args = [arg for parent in parents for arg in ("-p", parent)]
+                return self.git("commit-tree", tree, *args, "-m", f"{message} {index}")
+
+            def stage(value):
+                name = f"material-{index}"
+                (self.root / name).write_text(value)
+                self.git("add", name)
+                return self.git("write-tree")
+
+            tree = stage("original\n")
+            head = commit(tree, "source", base)
+            if kind == "merge":
+                tip = commit(tree, "merged", base, head)
+            elif kind in {"rebase", "squash"}:
+                second = stage("second\n")
+                head = commit(second, "feature", head)
+                parent = commit(tree, "rebased", base) if kind == "rebase" else base
+                tip = commit(second, "combined", parent)
+            else:
+                if kind == "changed":
+                    tree = stage("different delivery\n")
+                if kind == "missing":
+                    head = "0" * 40
+                tip = commit(tree, "published", base)
+            rows[index].update(headSha=head, terminalSha=tip)
+            base = tip
+        self.git("update-ref", "refs/heads/main", base, self.terminal)
+        registry["receipts"] = rows[:len(cases)]
+        self.registry.write_text(json.dumps(registry))
+
+    def test_mixed_rewrite_receipts_bound_real_governance_git_processes(self):
+        self._mixed_history()
+        observed = []
+
+        def observe(*args, **kwargs):
+            result = activity.resolve(*args, **kwargs)
+            observed.append(result)
+            return result
+
+        def measure(run):
+            with patch.object(activity.subprocess, "run", wraps=subprocess.run) as calls:
+                result = run()
+            verbs = Counter()
+            for call in calls.call_args_list:
+                cmd = call.args[0]
+                self.assertEqual(cmd[0], "git")
+                verbs[cmd[3] if cmd[1] == "-C" else cmd[1]] += 1
+            return result, verbs
+
+        def uncached():
+            return [activity.resolve(self.root, t, {"IN_PROGRESS"}) for t in self.tickets]
+
+        expected, ordinary = measure(uncached)
+        with patch.object(governance, "resolve_ticket_activity", side_effect=observe):
+            active, batched = measure(self.resolve)
+        self.assertEqual(observed, expected)
+        self.assertEqual(active, self.records()[-2:])
+        self.assertTrue(all(x.reason == "verified-terminal" for x in expected[:-2]))
+        self.assertEqual([x.reason for x in expected[-2:]], ["no-verifiable-terminal-receipt"] * 2)
+        print(f"mixed governance Git children, uncached={dict(ordinary)}, batch={dict(batched)}")
+        self.assertLessEqual(batched.total(), 155, batched)
+        self.assertLess(batched.total() * 2, ordinary.total(), (ordinary, batched))
+        self.assertIsNone(activity._READ_BATCH.get())
 
     def assert_invalidated(self, mutate):
         original = governance.resolve_ticket_activity
