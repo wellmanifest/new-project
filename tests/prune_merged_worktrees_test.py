@@ -699,3 +699,367 @@ def test_terminal_receipt_outside_target_does_not_prune_squash_merge(tmp_path):
     assert report["pruned"] == []
     assert wt.exists()
 
+
+
+def _preview_fixture(tmp_path):
+    """Real squash, current-owner release and a later edit to the same file."""
+    import hashlib
+    import json
+
+    from scripts import terminal_lease_release as release
+
+    repo, wt, branch, head, landed = _squash_merged_receipt_fixture(tmp_path)
+    (repo / "governance/ticket-allocation.json").write_bytes(
+        (Path(__file__).resolve().parents[1] / "governance/ticket-allocation.json").read_bytes()
+    )
+    lease = repo / ".subactor/leases" / (wt.name + ".json")
+    lease.parent.mkdir(parents=True)
+    lease.write_text(json.dumps({
+        "schema": release.canonical.LEASE_SCHEMA, "leaseId": "allocation-001",
+        "repositoryRef": "local/" + hashlib.sha256(str(repo).encode()).hexdigest(),
+        "targetBranch": "main", "ticketId": "ticket-001", "workstream": "governance",
+        "branchRef": "refs/heads/" + branch, "worktreeId": wt.name,
+        "ownerActor": "agent:fixture", "ownerSession": "owner-session", "phase": "claimed",
+        "leaseRevision": 1, "fencingToken": 1, "eventSequence": 1,
+        "issuedAt": "2026-10-28T00:00:00Z", "heartbeatAt": "2026-10-28T00:00:00Z",
+        "expiresAt": "2026-10-28T00:30:00Z", "headSha": _git(wt, "rev-parse", "HEAD^"),
+        "pullRequest": None, "validatorRunId": None, "publicationFrozen": False,
+        "scopeHash": "1" * 64, "planHash": "2" * 64, "previousReceiptRef": None,
+    }))
+    registry = repo / ".git/new-project/terminal-receipts.json"
+    request = {
+        "schema": release.REQUEST_SCHEMA, "requestId": "fixture-release",
+        "worktreeId": wt.name, "ownerActor": "agent:fixture", "ownerSession": "owner-session",
+        "ownerHandoff": True, "expectedRevision": 1, "expectedFencingToken": 1,
+        "expectedLeaseSha256": hashlib.sha256(lease.read_bytes()).hexdigest(),
+        "terminalReceiptRef": json.loads(registry.read_bytes())["receipts"][0]["receiptRef"],
+    }
+    result = release.release_owner(repo, request, apply=True, actor="agent:fixture", session="owner-session")
+    assert result["status"] == "released"
+    (repo / "delivered.txt").write_text("subsequent change\n")
+    _git(repo, "commit", "-qam", "edit after squash")
+    _git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    return repo, wt, lease, registry, head, landed
+
+
+def _preview_cli(repo, *args):
+    script = Path(__file__).resolve().parents[1] / "scripts/prune_merged_worktrees.py"
+    return subprocess.run(
+        [sys.executable, "-B", str(script), "--repo", str(repo), "--json", *args],
+        cwd=repo, capture_output=True, text=True, check=False,
+    )
+
+
+def test_one_preview_binds_exact_squash_and_retains_all_peers(tmp_path):
+    import hashlib
+    import json
+
+    repo, wt, lease, registry, head, landed = _preview_fixture(tmp_path)
+    peer = wt.parent / "ticket-002--peer"
+    _git(repo, "worktree", "add", "-b", "ticket/002-peer", str(peer))
+    assert len(prune_merged_worktrees(repo, dry_run=True)["pruned"]) == 2
+    # Neither a reader nor Git status may create a missing lock or rewrite an index.
+    lease.with_suffix(".json.lock").unlink()
+
+    def before_after():
+        return (
+            _git(repo, "show-ref"), _git(repo, "worktree", "list", "--porcelain", "-z"),
+            {path.relative_to(repo): (path.stat().st_mtime_ns, path.read_bytes())
+             for path in repo.rglob("*") if path.is_file()},
+        )
+
+    (wt / "delivered.txt").touch()
+    before = before_after()
+    result = _preview_cli(repo, "--dry-run", "--preview-worktree", wt.name)
+    assert result.returncode == 0, result.stderr
+    report = json.loads(result.stdout)
+    assert report["readOnly"] and not report["grantsAuthority"] and report["ownerReviewPossible"]
+    assert report["ticket"] == "ticket-001" and report["worktreeId"] == wt.name
+    assert report["branchRef"] == "refs/heads/ticket/001-squash"
+    assert report["path"] == str(wt) and report["headSha"] == head
+    assert report["targetRef"] == "refs/remotes/origin/main"
+    assert report["targetSha"] == _git(repo, "rev-parse", "HEAD") != landed
+    assert report["leaseSha256"] == hashlib.sha256(lease.read_bytes()).hexdigest()
+    assert report["leaseRevision"] == report["fencingToken"] == 3
+    assert report["receipt"] == json.loads(registry.read_bytes())["receipts"][0]
+    assert report["registrySha256"] == hashlib.sha256(registry.read_bytes()).hexdigest()
+    assert peer.name not in result.stdout and "would_remove" not in result.stdout
+    assert before == before_after()
+
+
+def test_preview_never_falls_through_to_fleet(tmp_path, monkeypatch):
+    import pytest
+
+    from scripts import prune_merged_worktrees as tool
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("fleet operation or selector guessing")
+
+    monkeypatch.setattr(tool, "prune_merged_worktrees", unexpected)
+    monkeypatch.setattr(tool, "preview_worktree", unexpected)
+    flag = "--preview-worktree"
+    name = "ticket-001--example"
+    for args in ([flag, name], [flag], [flag, name, flag, name], [flag, ""],
+                 [flag, "../" + name], [flag, name + "/"], [flag, "ticket-001"], [flag, name + "\n"],
+                 [flag, "ticket-01--example"], [flag, name + "*"], [flag, "ticket-001--A"]):
+        with pytest.raises(SystemExit) as exc:
+            tool.main(["--repo", str(tmp_path), *([] if args == [flag, name] else ["--dry-run"]), *args])
+        assert exc.value.code == 2
+
+
+def _blocked_preview(repo, wt, **kwargs):
+    from scripts import prune_merged_worktrees as tool
+
+    row = tool.preview_worktree(repo, wt.name, **kwargs)
+    assert row["readOnly"] and not row["grantsAuthority"] and not row["ownerReviewPossible"], row
+    assert row["reason"] and "pruned" not in row
+    return row["reason"]
+
+
+def test_preview_rejects_duplicate_registration_alias_and_unregistered_path(tmp_path, monkeypatch):
+    from scripts import prune_merged_worktrees as tool
+
+    repo, wt, *_ = _preview_fixture(tmp_path)
+    missing = wt.parent / "ticket-099--missing"
+    missing.mkdir()
+    peer = tmp_path / wt.name
+    _git(repo, "worktree", "add", "-b", "ticket/002-peer", str(peer))
+    original = subprocess.run
+
+    def observe(args, **kwargs):
+        if "-C" in args:
+            assert Path(args[args.index("-C") + 1]) not in (peer, missing)
+        return original(args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", observe)
+    assert "registration" in _blocked_preview(repo, missing)
+    assert "registration" in _blocked_preview(repo, wt)
+    assert "primary" in _blocked_preview(wt, wt)
+    assert "canonical" in tool.preview_worktree(repo, "../" + wt.name)["reason"]
+    alias = tmp_path / "alias"
+    alias.symlink_to(repo, target_is_directory=True)
+    assert "canonical" in _blocked_preview(alias, wt)
+    assert not (missing / ".git").exists()
+
+
+def test_preview_keeps_busy_locked_and_dirty_checkouts(tmp_path):
+    import fcntl
+
+    from scripts import prune_merged_worktrees as tool
+
+    repo, wt, lease, *_ = _preview_fixture(tmp_path)
+    _git(repo, "worktree", "lock", str(wt))
+    assert "locked" in _blocked_preview(repo, wt)
+    _git(repo, "worktree", "unlock", str(wt))
+    with lease.with_suffix(".json.lock").open("rb") as stream:
+        fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        assert "lock active" in _blocked_preview(repo, wt)
+    git_dir = Path(_git(wt, "rev-parse", "--path-format=absolute", "--git-dir"))
+    lock = git_dir / "index.lock"
+    lock.touch()
+    assert "index.lock" in _blocked_preview(repo, wt) and lock.exists()
+    lock.unlink()
+    with (wt / "README").open("rb") as stream:
+        # A separate CLI process can observe the open descriptor of its caller.
+        result = _preview_cli(repo, "--dry-run", "--preview-worktree", wt.name)
+        assert result.returncode == 1 and "in use by active process" in result.stdout
+        assert stream.read() == b"initial\n"
+    (repo / ".git/info/exclude").write_text(".env\n.pytest_cache/\n")
+    cache = wt / ".pytest_cache"
+    cache.mkdir()
+    (cache / "state").write_text("keep")
+    assert "ignored" in _blocked_preview(repo, wt, include_ignored_runtime=False)
+    report = tool.preview_worktree(repo, wt.name)
+    assert report["ownerReviewPossible"] and report["ignoredRuntimeCount"] == 1
+    for name in (".env", ".untracked"):
+        item = wt / name
+        item.write_text("owner-only")
+        assert "dirty" in _blocked_preview(repo, wt) and item.read_text() == "owner-only"
+        item.unlink()
+    (wt / "delivered.txt").write_text("local edits\n")
+    assert "dirty" in _blocked_preview(repo, wt)
+    _git(wt, "update-index", "--assume-unchanged", "delivered.txt")
+    assert "conceal" in _blocked_preview(repo, wt)
+    assert (cache / "state").read_text() == "keep"
+    assert (wt / "delivered.txt").read_text() == "local edits\n"
+
+
+def test_preview_lease_and_receipt_must_bind_the_same_ticket_and_history(tmp_path):
+    import json
+
+    repo, wt, lease, registry, head, landed = _preview_fixture(tmp_path)
+    original = lease.read_bytes()
+    receipt_data = registry.read_bytes()
+    for field, altered in (
+        ("worktreeId", "ticket-002--squash"), ("branchRef", "refs/heads/ticket/001-other"),
+        ("repositoryRef", "example/elsewhere"), ("ticketId", "ticket-002"), ("targetBranch", "other"),
+        ("headSha", landed), ("phase", "claimed"), ("phase", "closed"), ("publicationFrozen", True),
+        ("leaseRevision", 0), ("fencingToken", True),
+    ):
+        lease.write_text(json.dumps({**json.loads(original), field: altered}))
+        _blocked_preview(repo, wt)
+    lease.write_bytes(original.replace(b"{", b'{"ownerActor":"other",', 1))
+    _blocked_preview(repo, wt)
+    lease.unlink()
+    _blocked_preview(repo, wt)
+    lease.write_bytes(original)
+    data = json.loads(receipt_data)
+    row = data["receipts"][0]
+    for receipts in (
+        [], [dict(row, ticket="ticket-002")], [dict(row, headSha=landed)],
+        [dict(row, terminalSha=head)], [dict(row, targetBranch="other")], [dict(row, outcome="closed")],
+        [row, dict(row, receiptRef="receipt:other")],
+    ):
+        registry.write_text(json.dumps({**data, "receipts": receipts}))
+        _blocked_preview(repo, wt)
+    registry.unlink()
+    _blocked_preview(repo, wt)
+    registry.write_bytes(receipt_data)
+    assert "target" in _blocked_preview(repo, wt, target_branch="ticket/001-squash")
+    _git(repo, "update-ref", "refs/remotes/origin/main", head + "^")
+    assert "receipt" in _blocked_preview(repo, wt)
+
+
+def test_preview_rechecks_evidence_when_ownership_or_refs_change(tmp_path, monkeypatch):
+    import json
+
+    from scripts import prune_merged_worktrees as tool
+
+    repo, wt, lease, registry, _, landed = _preview_fixture(tmp_path)
+    original = tool._preview_contents
+    for change in (
+        lambda: lease.write_bytes(lease.read_bytes() + b"\n"),
+        lambda: registry.write_bytes(registry.read_bytes() + b"\n"),
+        lambda: _git(repo, "update-ref", "refs/remotes/origin/main", landed),
+        lambda: (wt / ".new-file").write_text("preserve"),
+    ):
+        def alter_once(*args, change=change):
+            result = original(*args)
+            monkeypatch.setattr(tool, "_preview_contents", original)
+            change()
+            return result
+
+        monkeypatch.setattr(tool, "_preview_contents", alter_once)
+        _blocked_preview(repo, wt)
+    assert json.loads(lease.read_bytes())["phase"] == "released"
+    assert (wt / ".new-file").read_text() == "preserve"
+
+
+def test_preview_cli_modes_and_visible_peers(tmp_path, monkeypatch, capsys):
+    import json
+    import runpy
+
+    import pytest
+
+    from scripts import prune_merged_worktrees as tool
+
+    repo, wt, *_ = _preview_fixture(tmp_path)
+    peer = wt.parent / "ticket-002--peer"
+    _git(repo, "worktree", "add", "-b", "ticket/002-peer", str(peer))
+    original = subprocess.run
+
+    def observe(args, **kwargs):
+        if "-C" in args:
+            assert Path(args[args.index("-C") + 1]) in (repo, wt)
+        return original(args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", observe)
+    args = ["--repo", str(repo), "--dry-run", "--preview-worktree", wt.name]
+    assert tool.main(args) == 0
+    assert "No action authorized" in capsys.readouterr().out
+    script = Path(tool.__file__)
+    monkeypatch.syspath_prepend(str(script.parent))
+    monkeypatch.setattr(sys, "argv", [str(script), *args, "--json"])
+    monkeypatch.setattr(sys, "dont_write_bytecode", False)
+    with pytest.raises(SystemExit) as exit_info:
+        runpy.run_path(str(script), run_name="__main__")
+    assert exit_info.value.code == 0
+    assert json.loads(capsys.readouterr().out)["ownerReviewPossible"]
+    (wt / ".unknown").touch()
+    assert tool.main(args) == 1
+    assert "Preview blocked" in capsys.readouterr().out
+    assert peer.is_dir()
+
+
+def test_preview_fails_closed_when_inspection_is_incomplete(tmp_path, monkeypatch):
+    from scripts import prune_merged_worktrees as tool
+
+    repo, wt, *_ = _preview_fixture(tmp_path)
+    unavailable = tmp_path / "processes"
+    assert tool._worktree_in_use(wt, proc_root=unavailable, require_inventory=True)
+    unavailable.mkdir()
+    with monkeypatch.context() as patch:
+        original = Path.iterdir
+
+        def denied(path):
+            if path == unavailable:
+                raise PermissionError
+            return original(path)
+
+        patch.setattr(Path, "iterdir", denied)
+        assert tool._worktree_in_use(wt, proc_root=unavailable, require_inventory=True)
+    with monkeypatch.context() as patch:
+        original_is_dir = Path.is_dir
+        patch.setattr(Path, "is_dir", lambda p: p != Path("/proc/self/fd") and original_is_dir(p))
+        assert "process" in _blocked_preview(repo, wt)
+    with monkeypatch.context() as patch:
+        patch.setenv("GIT_INDEX_FILE", str(tmp_path / "alternate-index"))
+        assert "environment" in _blocked_preview(repo, wt)
+    nonrepo = tmp_path / "not-git"
+    (nonrepo / ".git").mkdir(parents=True)
+    assert "Git observation" in _blocked_preview(nonrepo, wt)
+    _git(repo, "update-ref", "refs/remotes/other/main", "HEAD")
+    assert "remote" in _blocked_preview(repo, wt, target_branch="refs/remotes/other/main")
+    (repo / ".git/shallow").write_text(_git(repo, "rev-parse", "HEAD") + "\n")
+    assert "incomplete" in _blocked_preview(repo, wt)
+
+
+def test_preview_refuses_registration_races_and_other_gitdirs(tmp_path, monkeypatch):
+    from scripts import prune_merged_worktrees as tool
+
+    repo, wt, *_ = _preview_fixture(tmp_path)
+    original = tool._preview_git
+    with monkeypatch.context() as patch:
+        def repeated_field(path, *args):
+            raw = original(path, *args)
+            if args[0] == "worktree":
+                return raw.replace("HEAD ", "HEAD 0\0HEAD ", 1)
+            return raw
+
+        patch.setattr(tool, "_preview_git", repeated_field)
+        assert "ambiguous" in _blocked_preview(repo, wt)
+    with monkeypatch.context() as patch:
+        def stale_head(path, *args):
+            raw = original(path, *args)
+            if args[0] == "worktree":
+                return raw.replace(_git(wt, "rev-parse", "HEAD"), "a" * 40)
+            return raw
+
+        patch.setattr(tool, "_preview_git", stale_head)
+        assert "identity" in _blocked_preview(repo, wt)
+    peer = wt.parent / "ticket-002--peer"
+    _git(repo, "worktree", "add", "-b", "ticket/002-peer", str(peer))
+    pointer = wt / ".git"
+    pointer.write_bytes((peer / ".git").read_bytes())
+    assert "backlink" in _blocked_preview(repo, wt)
+    pointer.unlink()
+    pointer.symlink_to(peer / ".git")
+    assert "noncanonical" in _blocked_preview(repo, wt)
+
+
+def test_preview_preserves_in_progress_operations_locks_and_linked_policy(tmp_path):
+    repo, wt, *_ = _preview_fixture(tmp_path)
+    git_dir = Path(_git(wt, "rev-parse", "--path-format=absolute", "--git-dir"))
+    for mark in (
+        git_dir / "MERGE_HEAD", repo / ".git/packed-refs.lock",
+        repo / ".git/refs/heads/ticket/001-squash.lock", repo / ".git/refs/remotes/origin/main.lock",
+    ):
+        mark.write_text(_git(repo, "rev-parse", "HEAD") + "\n")
+        assert "in progress" in _blocked_preview(repo, wt)
+        assert mark.exists()
+        mark.unlink()
+    policy = repo / "governance/ticket-activity.json"
+    real = tmp_path / "policy.json"
+    policy.rename(real)
+    policy.symlink_to(real)
+    assert "policy" in _blocked_preview(repo, wt)

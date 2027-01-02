@@ -464,7 +464,8 @@ def _link_inside(raw: str, target: Path, prefix: str) -> bool:
     return False
 
 
-def _worktree_in_use(path: Path, *, proc_root: Path = Path("/proc")) -> str | None:
+def _worktree_in_use(path: Path, *, proc_root: Path = Path("/proc"),
+                     require_inventory: bool = False) -> str | None:
     git_dir_res = git_cmd(path, "rev-parse", "--path-format=absolute", "--git-dir")
     if git_dir_res.returncode != 0 or not git_dir_res.stdout.strip():
         return "worktree git metadata unavailable"
@@ -473,14 +474,14 @@ def _worktree_in_use(path: Path, *, proc_root: Path = Path("/proc")) -> str | No
         if os.path.lexists(git_dir / lock_name):
             return f"worktree {lock_name} present"
     if os.name != "posix" or not proc_root.is_dir():
-        return None
+        return "process inventory unavailable" if require_inventory else None
     target = Path(os.path.abspath(path))
     prefix = str(target)
     self_pid = os.getpid()
     try:
         proc_entries = list(proc_root.iterdir())
     except OSError:
-        return None
+        return "process inventory unavailable" if require_inventory else None
     for entry in proc_entries:
         if not entry.name.isdigit():
             continue
@@ -553,7 +554,11 @@ def _inspect_ignored_runtime_only(path: Path) -> tuple[bool, list[str]]:
     res = git_cmd(path, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored=matching")
     if res.returncode != 0:
         return False, []
-    tokens = [tok for tok in res.stdout.split("\0") if tok]
+    return _ignored_runtime_entries(path, res.stdout)
+
+
+def _ignored_runtime_entries(path: Path, status: str) -> tuple[bool, list[str]]:
+    tokens = [tok for tok in status.split("\0") if tok]
     if not tokens:
         return True, []
     entries: list[str] = []
@@ -831,6 +836,205 @@ def prune_merged_worktrees(
     return {"target": target_ref, "pruned": pruned, "skipped": skipped}
 
 
+class _PreviewBlocked(ValueError):
+    """A fixed reason suitable for a local handoff, without raw Git output."""
+
+
+def _preview_git(repo: Path, *args: str) -> str:
+    result = subprocess.run(
+        ["git", "--no-optional-locks", "--no-replace-objects", "-c", "core.fsmonitor=false",
+         "-C", str(repo), *args],
+        env={**os.environ, "GIT_NO_LAZY_FETCH": "1"}, capture_output=True, timeout=30, check=False,
+    )
+    if result.returncode or result.stderr:
+        raise _PreviewBlocked("Git observation unavailable")
+    return result.stdout.decode("utf-8").removesuffix("\n")
+
+
+def _preview_registration(repo: Path, path: Path, branch: str) -> str:
+    # Inventory metadata only. Never probe a path from another row, even when
+    # a duplicate ID, shared branch or locked registration is encountered.
+    raw = _preview_git(repo, "worktree", "list", "--porcelain", "-z")
+    records = []
+    for row in raw.split("\0\0"):
+        if not row:
+            continue
+        fields = {}
+        for field in row.split("\0"):
+            key, _, value = field.partition(" ")
+            if key in fields:
+                raise _PreviewBlocked("ambiguous registration")
+            fields[key] = value
+        records.append(fields)
+    if not records or records[0].get("worktree") != str(repo) or "bare" in records[0]:
+        raise _PreviewBlocked("registered primary required")
+    ticket = path.name.split("--", 1)[0]
+    matches = [
+        row for row in records
+        if Path(row["worktree"]).name.startswith(ticket + "--")
+        or row.get("branch", "").startswith(branch.split("-", 1)[0] + "-")
+    ]
+    if len(matches) != 1 or matches[0]["worktree"] != str(path):
+        raise _PreviewBlocked("missing or ambiguous registration")
+    item = matches[0]
+    if set(item) != {"worktree", "HEAD", "branch"} or item["branch"] != branch:
+        raise _PreviewBlocked("locked, detached or mismatched registration")
+    if not _is_canonical_worktree(repo, path)[0] or not _no_symlink_components(path / ".git"):
+        raise _PreviewBlocked("noncanonical checkout")
+    git_dir = Path(_preview_git(path, "rev-parse", "--path-format=absolute", "--git-dir"))
+    backlink = git_dir / "gitdir"
+    if (git_dir.parent != repo / ".git/worktrees" or not _no_symlink_components(backlink)
+            or not backlink.is_file() or backlink.stat().st_size > 8192
+            or os.path.abspath(git_dir / backlink.read_text().removesuffix("\n")) != str(path / ".git")):
+        raise _PreviewBlocked("mismatched registration backlink")
+    markers = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-apply", "rebase-merge",
+               "sequencer", "BISECT_LOG")
+    if any(os.path.lexists(git_dir / name) for name in markers):
+        raise _PreviewBlocked("checkout operation in progress")
+    head = item["HEAD"]
+    if (_preview_git(path, "rev-parse", "--show-toplevel") != str(path)
+            or _preview_git(path, "rev-parse", "--path-format=absolute", "--git-common-dir") != str(repo / ".git")
+            or _preview_git(path, "symbolic-ref", "--no-recurse", "HEAD") != branch
+            or _preview_git(path, "rev-parse", "--verify", "HEAD") != head
+            or git_cmd(repo, "symbolic-ref", "--quiet", branch).returncode != 1
+            or _commit(repo, branch) != head):
+        raise _PreviewBlocked("checkout identity changed")
+    return head
+
+
+def _preview_lease(release, repo, path, ticket, branch, target, head):
+    ok, detail = _check_terminal_lease(repo, path.name, ticket)
+    if not ok:
+        raise _PreviewBlocked("lease not terminal" if detail.startswith("lease phase") else detail)
+    with release.directory(repo / ".subactor/leases") as (fd, verify):
+        raw = release.read_at(fd, path.name + ".json", release.canonical.MAX_LEASE_BYTES, private=True)
+        verify()
+    lease = release.decode(raw)
+    expected = {"ticketId": ticket, "worktreeId": path.name, "branchRef": branch,
+                "targetBranch": target, "phase": "released"}
+    if (not isinstance(lease, dict) or release.canonical.validate_lease(lease)
+            or any(lease.get(k) != v for k, v in expected.items())
+            or lease["repositoryRef"] not in release._accepted_repositories(repo)
+            or lease["publicationFrozen"] is not False):
+        raise _PreviewBlocked("released lease identity mismatch")
+    # Owner release can preserve the original allocation base. Only the
+    # receipt below may establish the delivery head, never this ancestor.
+    if not lease["headSha"] or not is_ancestor(repo, lease["headSha"], head):
+        raise _PreviewBlocked("lease head outside delivery history")
+    return {
+        "leaseSha256": release.sha(raw), "leaseRevision": lease["leaseRevision"],
+        "fencingToken": lease["fencingToken"], "leaseId": lease["leaseId"],
+        "leaseHeadSha": lease["headSha"], "repositoryRef": lease["repositoryRef"],
+    }
+
+
+def _preview_receipt(release, repo, ticket, head, target, target_sha):
+    activity = release.activity
+    for source in (activity.policy_path(repo), activity.override_path(repo)):
+        if source and not _no_symlink_components(source):
+            raise _PreviewBlocked("unsafe activity policy")
+    policy = activity.load_policy(repo)
+    registry = activity.registry_path(repo, policy)
+    with release.directory(registry.parent) as (fd, verify):
+        raw = release.read_at(fd, registry.name)
+        verify()
+    rows = activity._validate_registry(release.decode(raw), activity.repository_ref(repo))
+    candidates = [row for row in rows if row["ticket"] == ticket]
+    if len(candidates) != 1:
+        raise _PreviewBlocked("missing or ambiguous terminal receipt")
+    receipt = candidates[0]
+    rule = policy["terminalOutcomes"].get("merged")
+    if (receipt["outcome"] != "merged" or receipt["headSha"] != head
+            or receipt["targetBranch"] != target or not rule or rule["releasesReservation"] is not True
+            or not activity._terminal_verified(repo, receipt, rule, target_sha)):
+        raise _PreviewBlocked("unverified merged receipt")
+    return {"receipt": receipt, "registrySha256": release.sha(raw),
+            "policySha256": release.sha(release.encoded(policy))}
+
+
+def _preview_state(release, repo, path, ticket, branch, target_branch):
+    head = _preview_registration(repo, path, branch)
+    _, ref, sha = _target(repo, target_branch)
+    if any(os.path.lexists(repo / ".git" / (name + ".lock")) for name in (ref, branch, "packed-refs")):
+        raise _PreviewBlocked("reference update in progress")
+    if not ref.startswith(("refs/heads/", "refs/remotes/origin/")):
+        raise _PreviewBlocked("unsupported target remote")
+    target = ref.removeprefix("refs/heads/").removeprefix("refs/remotes/origin/")
+    if target == branch.removeprefix("refs/heads/"):
+        raise _PreviewBlocked("target checkout")
+    return {
+        "path": str(path), "branchRef": branch, "headSha": head,
+        "targetRef": ref, "targetSha": sha,
+        **_preview_lease(release, repo, path, ticket, branch, target, head),
+        **_preview_receipt(release, repo, ticket, head, target, sha),
+    }
+
+
+def _preview_contents(path: Path, include_ignored_runtime: bool) -> dict[str, Any]:
+    busy = _worktree_in_use(path, require_inventory=True)
+    if busy:
+        raise _PreviewBlocked(busy)
+    # A clean status alone is insufficient if index flags hide local edits.
+    entries = _preview_git(path, "ls-files", "-v", "-z")
+    if any(entry and not entry.startswith("H ") for entry in entries.split("\0")):
+        raise _PreviewBlocked("index may conceal changes")
+    status = _preview_git(path, "status", "--porcelain=v1", "-z", "--untracked-files=all",
+                          "--ignore-submodules=none", "--ignored=matching")
+    ok, ignored = _ignored_runtime_entries(path, status)
+    if not ok or (ignored and not include_ignored_runtime):
+        raise _PreviewBlocked("dirty checkout or unclassified ignored data")
+    return {"ignoredRuntimeCount": len(ignored), "statusSha256": hashlib.sha256(status.encode()).hexdigest()}
+
+
+def preview_worktree(repo: Path, worktree_id: str, target_branch: str = "main",
+                     include_ignored_runtime: bool = True) -> dict[str, Any]:
+    """Collect evidence for a separate owner review. Never plan or invoke removal."""
+    report = {
+        "schema": "new-project.worktree-preview/v1", "readOnly": True, "grantsAuthority": False,
+        "ownerReviewPossible": False, "worktreeId": worktree_id,
+        "processScope": "visible local processes", "remoteFreshness": "not-refreshed",
+    }
+    match = CANONICAL_WORKTREE_RE.fullmatch(worktree_id)
+    if not match:
+        return {**report, "reason": "one canonical worktree ID required"}
+    ticket, number, slug = match.groups()
+    repo = repo.absolute()
+    path = repo / ".worktrees" / worktree_id
+    branch = f"refs/heads/ticket/{number}-{slug}"
+    report["ticket"] = ticket
+    try:
+        if not _no_symlink_components(repo / ".git") or ".." in repo.parts:
+            raise _PreviewBlocked("canonical primary required")
+        if not Path("/proc/self/fd").is_dir():
+            raise _PreviewBlocked("local process inspection unavailable")
+        if set(_preview_git(repo, "rev-parse", "--local-env-vars").splitlines()).intersection(os.environ):
+            raise _PreviewBlocked("ambiguous Git environment")
+        if (_preview_git(repo, "replace", "--list") or os.path.lexists(repo / ".git/info/grafts")
+                or _preview_git(repo, "rev-parse", "--is-shallow-repository") != "false"):
+            raise _PreviewBlocked("incomplete or substituted Git history")
+        previous = sys.dont_write_bytecode
+        try:
+            sys.dont_write_bytecode = True
+            if __package__:
+                from . import terminal_lease_release as release
+            else:
+                import terminal_lease_release as release
+        finally:
+            sys.dont_write_bytecode = previous
+
+        args = (release, repo, path, ticket, branch, target_branch)
+        observed = _preview_state(*args)
+        contents = _preview_contents(path, include_ignored_runtime)
+        if contents != _preview_contents(path, include_ignored_runtime) or observed != _preview_state(*args):
+            raise _PreviewBlocked("evidence changed during inspection")
+        report.update(observed, **contents, ownerReviewPossible=True)
+    except _PreviewBlocked as exc:
+        report["reason"] = str(exc)
+    except (OSError, ImportError, KeyError, ValueError, TypeError, RuntimeError, subprocess.SubprocessError):
+        report["reason"] = "worktree evidence unavailable or inconsistent"
+    return report
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Prune linked worktrees that are clean and already merged."
@@ -862,7 +1066,24 @@ def main(argv: list[str] | None = None) -> int:
         help="Retain canonical worktrees even when only allowlisted ignored runtime caches remain",
     )
     parser.add_argument("--json", action="store_true", help="Output JSON format")
+    parser.add_argument(
+        "--preview-worktree", action="append", metavar="TICKET_ID--SLUG",
+        help="Observe one released worktree for separate owner review (requires --dry-run)",
+    )
     args = parser.parse_args(argv)
+    if args.preview_worktree is not None:
+        if (not args.dry_run or len(args.preview_worktree) != 1
+                or not CANONICAL_WORKTREE_RE.fullmatch(args.preview_worktree[0])):
+            parser.error("--preview-worktree requires --dry-run and exactly one canonical ticket-NNN--slug")
+        report = preview_worktree(args.repo, args.preview_worktree[0], args.target_branch,
+                                  args.include_ignored_runtime)
+        if args.json:
+            print(json.dumps(report, indent=2))
+        elif report["ownerReviewPossible"]:
+            print(f"{report['path']} at {report['headSha']} can be reviewed by the owner. No action authorized.")
+        else:
+            print(f"Preview blocked: {report['reason']}")
+        return 0 if report["ownerReviewPossible"] else 1
 
     try:
         report = prune_merged_worktrees(
