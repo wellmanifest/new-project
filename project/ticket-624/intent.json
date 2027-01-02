@@ -1,0 +1,101 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-624",
+  "summary": "Validate a delayed synthetic PR checkout without reopening delivered ticket ownership",
+  "workstream": "governance",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P1",
+    "origin": "regression"
+  },
+  "allowedPaths": [
+    "project/ticket-624/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "scripts/governance_check.py",
+    "packages/wellman/src/wellman/_bundled/governance_check.py",
+    "tests/delivery-post-merge-base.test.py",
+    "tests/post-merge-ticket-selection.test.py",
+    "VERSION",
+    "CHANGELOG.md",
+    "governance/manifest.default.json",
+    "governance/manifest.hub.json",
+    "packages/wellman/pyproject.toml"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "2f4a5b3530c8d36e908deedc7cb48af1aaa31484",
+    "targetBranch": "main",
+    "outcome": "Validate a delayed synthetic PR checkout without reopening delivered ticket ownership",
+    "nonGoals": [
+      "Out-of-scope changes outside the declared ticket paths."
+    ],
+    "complexity": "XS",
+    "estimatedMinutes": 10,
+    "budgets": {
+      "maxImplementationFiles": 30,
+      "maxAffectedComponents": 3,
+      "maxPublicInterfaceChanges": 3,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Bounded delivery scaffold for ticket-624 (governance); refine before implementation if scope expands.",
+      "components": [
+        {
+          "name": "governance",
+          "paths": [
+            "scripts/governance_check.py",
+            "packages/wellman/src/wellman/_bundled/governance_check.py",
+            "tests/delivery-post-merge-base.test.py",
+            "tests/post-merge-ticket-selection.test.py",
+            "VERSION",
+            "CHANGELOG.md",
+            "governance/manifest.default.json",
+            "governance/manifest.hub.json",
+            "packages/wellman/pyproject.toml"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Restore accepted base 2f4a5b3530c8d36e908deedc7cb48af1aaa31484; revert pull request if verification fails."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "./project/governance-check.sh"
+        ],
+        "evidence": "Reproduce with a disposable repository using the real governance entry point, a detached synthetic PR commit, Git ancestry when the external registry is absent, exact event parents and a fetched target containing that same merge. Compare pre-merge and late checks. Resolve the cause before proposing a narrowly scoped change. No issue contents, network or credentials in fixtures. (verified with governance gate)."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "./project/governance-check.sh"
+        ],
+        "evidence": "For a verified matching late CI check, validate the original intent and allowed paths without granting active ownership, altering terminal receipts or claiming current authority. Prove exact base, head, merge parents, equivalent trees and stable refs. Fail closed on missing or ambiguous identity, altered tree, shifted base, unrelated merge, dirty or attached workspace, stale event, invalid intent, policy violation and competing tickets. Preserve ordinary allocation, WIP and publication gates. (verified with governance gate)."
+      },
+      {
+        "criterion": "AC-03",
+        "commands": [
+          "./project/governance-check.sh"
+        ],
+        "evidence": "Test through the active-ticket selection and delivery checks. Keep the packaged and source implementations aligned using the governed process and version files if required. Verify regressions for PLF-44562 and existing ticket checks, run repository gates and request independent validation. No downstream adoption, release, host change, deployment or CI waiver. (verified with governance gate)."
+      }
+    ]
+  }
+}
