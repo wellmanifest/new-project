@@ -3,8 +3,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -12,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "scripts"
@@ -267,6 +270,168 @@ class MergedReleasedOverlapTest(unittest.TestCase):
         )
         payload = overlap.report_payload(findings, checkouts, identity, inventory)
         return (0 if payload["status"] == "passed" else 1), payload
+
+    def _race(self, peer, *, during="inspection", change=None, second_change=None, focus=None):
+        """Remove only a synthetic peer between registry discovery and its next read."""
+        original_git = overlap.run_git
+        original_inspect = overlap.inspect_checkout
+        original_candidates = overlap.workspace_candidates
+        fired = False
+
+        def vanish():
+            nonlocal fired
+            self.assertFalse(fired)
+            fired = True
+            if change is not None:
+                change()
+            else:
+                self.git(self.primary, "worktree", "remove", str(peer))
+
+        def git(root, *args):
+            if (not fired and during == "discovery" and root == peer
+                    and args == ("rev-parse", "--path-format=absolute", "--git-common-dir")):
+                vanish()
+            return original_git(root, *args)
+
+        def inspect(path, *args):
+            if not fired and during == "inspection" and path == peer:
+                vanish()
+            return original_inspect(path, *args)
+
+        def candidates(path):
+            if fired and second_change is not None:
+                second_change()
+            return original_candidates(path)
+
+        argv = ["--workspace-root", str(self.workspace), "--identity-of", str(self.primary),
+                "--format", "json"]
+        if focus:
+            argv += ["--focus-checkout", str(focus)]
+        out, err = io.StringIO(), io.StringIO()
+        with (patch.object(overlap, "run_git", side_effect=git),
+              patch.object(overlap, "inspect_checkout", side_effect=inspect),
+              patch.object(overlap, "workspace_candidates", side_effect=candidates) as scans,
+              contextlib.redirect_stdout(out), contextlib.redirect_stderr(err)):
+            result = overlap.main(argv)
+        self.assertTrue(fired)
+        report = json.loads(out.getvalue())
+        self.assertEqual(result, int(report["status"] == "failed"))
+        return report, scans.call_count, err.getvalue()
+
+    def test_retirement_during_registry_discovery(self):
+        peer, _, _, lease, receipts = self._squash_merged_released_peer()
+        proof = (lease.read_bytes(), receipts.read_bytes())
+        report, scans, reason = self._race(peer, during="discovery")
+        self.assertEqual(report["status"], "passed", report["findings"])
+        self.assertEqual(scans, 2)
+        self.assertIn("GOV-WORKTREE-OVERLAP-RESCAN", reason)
+        self.assertIn(peer.name, reason)
+        self.assertEqual(report["summary"]["checkouts"], 1)
+        self.assertEqual(proof, (lease.read_bytes(), receipts.read_bytes()))
+
+    def test_retirement_during_checkout_inspection_reloads_conflicts(self):
+        peer, *_ = self._squash_merged_released_peer()
+        focus = self._create_ticket_worktree()
+        (focus / "api/b.txt").write_text("new left\n")
+
+        def competitor():
+            other = self._create_ticket_worktree(ticket="ticket-003", slug="other")
+            (other / "api/b.txt").write_text("new right\n")
+
+        report, scans, _ = self._race(peer, focus=focus, second_change=competitor)
+        self.assertEqual(scans, 2)
+        self.assertEqual(report["summary"]["checkouts"], 3)
+        self.assertIn("GOV-WORKTREE-OVERLAP-001", {f["code"] for f in report["findings"]})
+        self.assertNotIn(str(peer), {row["path"] for row in report["inventory"]["entries"]})
+
+    def _blocked_race(self, peer, *, expected_scans=1, **kwargs):
+        report, scans, reason = self._race(peer, **kwargs)
+        self.assertEqual(scans, expected_scans, report)
+        self.assertEqual([row["code"] for row in report["findings"]],
+                         ["GOV-WORKTREE-OVERLAP-003"])
+        self.assertNotIn("GOV-WORKTREE-OVERLAP-RESCAN", reason)
+
+    def test_retirement_unreleased_lease(self):
+        peer, head, *_ = self._squash_merged_released_peer()
+        self._write_lease(self._released_lease_doc(head_sha=head, phase="claimed"))
+        self._blocked_race(peer)
+
+    def test_retirement_missing_lease(self):
+        peer, _, _, lease, _ = self._squash_merged_released_peer()
+        lease.unlink()
+        self._blocked_race(peer)
+
+    def test_retirement_missing_terminal_record(self):
+        peer, _, _, _, receipts = self._squash_merged_released_peer()
+        receipts.unlink()
+        self._blocked_race(peer)
+
+    def test_retirement_other_repository(self):
+        peer, head, *_ = self._squash_merged_released_peer()
+        self._write_lease(self._released_lease_doc(head_sha=head, repo_ref="unrelated/app"))
+        self._blocked_race(peer)
+
+    def test_retirement_lease_changes_after_discovery(self):
+        peer, head, *_ = self._squash_merged_released_peer()
+
+        def change():
+            self.git(self.primary, "worktree", "remove", str(peer))
+            self._write_lease(dict(self._released_lease_doc(head_sha=head), fencingToken=4))
+
+        self._blocked_race(peer, change=change)
+
+    def test_retirement_does_not_drop_the_focus(self):
+        peer, *_ = self._squash_merged_released_peer()
+        self._blocked_race(peer, focus=peer)
+
+    def test_retirement_dirty_peer(self):
+        peer, *_ = self._squash_merged_released_peer()
+        (peer / "api/b.txt").write_text("pending\n")
+
+        def change():
+            self.git(peer, "restore", "--", "api/b.txt")
+            self.git(self.primary, "worktree", "remove", str(peer))
+
+        self._blocked_race(peer, change=change)
+
+    def test_retirement_moved_peer(self):
+        peer, *_ = self._squash_merged_released_peer()
+        self._blocked_race(peer, change=lambda: self.git(
+            self.primary, "worktree", "move", str(peer), str(self.workspace / "moved")
+        ))
+
+    def test_retirement_path_reused_by_another_clone(self):
+        peer, *_ = self._squash_merged_released_peer()
+
+        def replace():
+            self.git(self.primary, "worktree", "remove", str(peer))
+            self.git(self.primary, "clone", "--quiet", "--local", str(self.primary), str(peer))
+
+        self._blocked_race(peer, change=replace)
+
+    def test_retirement_proof_revoked_during_rescan(self):
+        peer, *_rest, receipts = self._squash_merged_released_peer()
+        self._blocked_race(peer, expected_scans=2, second_change=receipts.unlink)
+
+    def test_retirement_replaced_during_rescan(self):
+        peer, *_ = self._squash_merged_released_peer()
+        self._blocked_race(peer, second_change=peer.mkdir, expected_scans=2)
+
+    def test_retirement_disallows_second_disappearance(self):
+        peer, *_ = self._squash_merged_released_peer()
+        other = self.primary / ".worktrees/ticket-003--other"
+        self.git(self.primary, "worktree", "add", "-b", "ticket/003-other", str(other))
+        self._blocked_race(peer, expected_scans=2, second_change=lambda:
+                           self.git(self.primary, "worktree", "remove", str(other)))
+
+    def test_retirement_does_not_retry_other_git_errors(self):
+        peer, *_ = self._squash_merged_released_peer()
+
+        def change():
+            self.git(self.primary, "worktree", "remove", str(peer))
+            raise overlap.AuditError("unrelated Git error")
+
+        self._blocked_race(peer, change=change)
 
     def test_verified_terminal_receipt_and_released_lease_clears_covered_overlap(self) -> None:
         for status in ("IN_PROGRESS", "DONE"):
