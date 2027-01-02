@@ -8,6 +8,7 @@ import importlib.util
 import json
 from pathlib import Path
 import re
+import subprocess
 import sys
 
 
@@ -34,6 +35,9 @@ FIELDS = {'schema', 'requestId', 'ticket', 'headSha', 'paths', 'leaseRevision',
 SUPPORTED_MARKERS = frozenset({'pyproject.toml', 'package.json'})
 ADOPTION_CONTROLS = frozenset({'.gitattributes', '.gitignore', 'CHANGELOG.md',
                                'VERSION', 'project.bat', 'project.sh'})
+CHECKSUM_INVENTORY = 'SHA256SUMS'
+SHA256SUMS_LINE = re.compile(r'^([0-9a-f]{64})  ([^\r\n\0]+)$')
+CHECKSUM_REFRESH_FIELDS = (FIELDS - {'paths'}) | {'originalChecksumsSha256'}
 BOOTSTRAP_RECEIPT = '.subactor/receipts/bootstrap-adoption.json'
 # The same four carriers the pinned adopter's --bootstrap-native-adoption
 # treats as committed native governance. Other tracked files under
@@ -109,7 +113,65 @@ def request_value(path, primary, *, first_adoption=False):
     return request
 
 
-def pinned_packaging(root, primary, request):
+def _git_bytes(root, *args):
+    return subprocess.check_output(['git', '-C', str(root), *args])
+
+
+def parse_checksum_inventory(raw_bytes):
+    require(isinstance(raw_bytes, (bytes, bytearray)) and raw_bytes
+            and raw_bytes.endswith(b'\n') and b'\r' not in raw_bytes and b'\0' not in raw_bytes,
+            'checksum_inventory_malformed')
+    try:
+        text = bytes(raw_bytes).decode('utf-8')
+    except UnicodeDecodeError as error:
+        raise ValueError('checksum_inventory_malformed') from error
+    entries = []
+    seen = set()
+    for line in text.splitlines():
+        match = SHA256SUMS_LINE.fullmatch(line)
+        require(match is not None, 'checksum_inventory_malformed')
+        digest, rel_path = match.group(1), match.group(2)
+        parts = rel_path.split('/')
+        require(rel_path and not rel_path.startswith('/') and '\\' not in rel_path
+                and not any(c in rel_path for c in '*?[')
+                and all(part not in {'', '.', '..'} for part in parts)
+                and rel_path != CHECKSUM_INVENTORY
+                and rel_path not in seen, 'checksum_inventory_malformed')
+        seen.add(rel_path)
+        entries.append((rel_path, digest))
+    require(bool(entries), 'checksum_inventory_malformed')
+    return entries
+
+
+def committed_regular_blob(root, revision, rel_path):
+    row = _git_bytes(root, 'ls-tree', '-z', revision, '--', rel_path)
+    expected_suffix = b'\t' + rel_path.encode('utf-8') + b'\x00'
+    require(row.startswith((b'100644 blob ', b'100755 blob ')) and row.endswith(expected_suffix),
+            'committed_regular_checksum_entry_required')
+    oid = row.split(b' ', 2)[2].split(b'\t', 1)[0].decode('ascii')
+    return _git_bytes(root, 'cat-file', 'blob', oid)
+
+
+def verify_base_checksum_inventory(root, head, adoption_paths):
+    base_bytes = committed_regular_blob(root, head, CHECKSUM_INVENTORY)
+    entries = parse_checksum_inventory(base_bytes)
+    for rel_path, expected_digest in entries:
+        actual_digest = sha(committed_regular_blob(root, head, rel_path))
+        require(actual_digest == expected_digest, 'checksum_inventory_base_mismatch')
+    require(any(rel_path in adoption_paths for rel_path, _ in entries),
+            'checksum_inventory_not_affected_by_adoption')
+    return base_bytes, entries
+
+
+def _safe_repo_bytes(root, rel_path):
+    current = root
+    for part in rel_path.split('/'):
+        current = current / part
+        require(not current.is_symlink(), 'checksum_target_symlink_forbidden')
+    return raw(current)
+
+
+def pinned_packaging(root, primary, request, existing_allowed=()):
     receipt_path = root / BOOTSTRAP_RECEIPT
     receipt_raw = raw(receipt_path)
     require(sha(receipt_raw) == request['bootstrapReceiptSha256'], 'bootstrap_receipt_changed')
@@ -143,6 +205,10 @@ def pinned_packaging(root, primary, request):
     allowed = markers & SUPPORTED_MARKERS
     if not set(request['paths']) <= allowed:
         allowed = allowed | container_prerequisites(root, files)
+    if CHECKSUM_INVENTORY in request['paths']:
+        adoption_paths = (set(existing_allowed) | set(files) | (set(request['paths']) & allowed)) - {CHECKSUM_INVENTORY}
+        verify_base_checksum_inventory(root, request['headSha'], adoption_paths)
+        allowed = allowed | {CHECKSUM_INVENTORY}
     require(set(request['paths']) <= allowed, 'path_is_not_published_packaging_marker')
     if receipt['bootstrapKind'] == 'legacy-scaffold':
         start.bootstrap_scaffold_at_head(root, request['headSha'])
@@ -215,14 +281,38 @@ def extend_scope(lease, intent, request, actor, stamp, authority):
     return encoded(lease), encoded(intent), receipt
 
 
+def _require_uncontested_scope(root, primary, ticket, head, paths, *, error_code):
+    non_sums = [p for p in paths if p != CHECKSUM_INVENTORY]
+    report = start.inspect(root, 'governance', non_sums or ['.governance/manifest.json'])
+    require(not report.get('diagnostic'), error_code)
+    if non_sums:
+        require(all(
+            b['path'] == str(root) and b['ticket'] == ticket and b['reason'] == 'scope-reservation'
+            for b in report['blockers']), error_code)
+    if CHECKSUM_INVENTORY in paths:
+        for entry in report.get('worktrees', []):
+            if entry.get('path') == str(root):
+                continue
+            if (
+                (entry.get('active') and start.path_ignored(CHECKSUM_INVENTORY, tuple(entry.get('allowedPaths', []))))
+                or CHECKSUM_INVENTORY in entry.get('allDirtyPaths', [])
+                or CHECKSUM_INVENTORY in entry.get('dirtyPaths', [])
+            ):
+                raise PermissionError(error_code)
+        for branch in report.get('uncheckedBranches', []):
+            branch_head = branch.get('headSha')
+            if branch_head and store.git(
+                primary, 'diff', '--name-only', f'{head}..{branch_head}', '--', CHECKSUM_INVENTORY, check=False
+            ):
+                raise PermissionError(error_code)
+
+
 def transaction(root, primary, request, lease_raw, intent_raw, actor, session, stamp):
     lease, intent = live_scope_subject(root, primary, request, lease_raw, intent_raw, actor, session)
-    revision = pinned_packaging(root, primary, request)
+    revision = pinned_packaging(root, primary, request, existing_allowed=intent['allowedPaths'])
     require_adoption_intent(intent, lease, request['headSha'], revision)
-    report = start.inspect(root, 'governance', request['paths'])
-    require(not report.get('diagnostic') and all(
-        b['path'] == str(root) and b['ticket'] == request['ticket'] and b['reason'] == 'scope-reservation'
-        for b in report['blockers']), 'packaging_scope_contested')
+    _require_uncontested_scope(root, primary, request['ticket'], request['headSha'], request['paths'],
+                               error_code='packaging_scope_contested')
     return extend_scope(lease, intent, request, actor, stamp, 'policy:explicit-bootstrap-packaging-scope')
 
 
@@ -276,6 +366,195 @@ def first_adoption_transaction(root, primary, request, lease_raw, intent_raw, ac
     require(not seeds or not store.git(primary, 'ls-tree', head, '--', *sorted(seeds)),
             'bootstrap_seed_already_exists_in_base')
     return extend_scope(lease, intent, request, actor, stamp, 'policy:explicit-first-adoption-scope')
+
+
+def checksum_refresh_request_value(path, primary):
+    path = path.absolute()
+    require(not path.is_relative_to(primary), 'request_must_be_external')
+    request = store.decode(raw(path))
+    require(isinstance(request, dict) and set(request) == CHECKSUM_REFRESH_FIELDS
+            and request['schema'] == 'new-project.bootstrap-checksum-refresh/v1', 'invalid_request')
+    require(isinstance(request['requestId'], str)
+            and re.fullmatch('[a-z0-9][a-z0-9.-]{0,95}', request['requestId']), 'invalid_request_id')
+    require(isinstance(request['ticket'], str) and re.fullmatch('ticket-[0-9]{3,}', request['ticket']), 'invalid_ticket')
+    for key in ('leaseSha256', 'intentSha256', 'bootstrapReceiptSha256', 'originalChecksumsSha256'):
+        require(isinstance(request[key], str) and re.fullmatch('[0-9a-f]{64}', request[key]), 'invalid_digest')
+    require(isinstance(request['headSha'], str) and re.fullmatch('[0-9a-f]{40}', request['headSha']), 'invalid_head')
+    require(all(type(request[k]) is int and request[k] > 0 for k in ('leaseRevision', 'fencingToken')), 'invalid_cas')
+    return request
+
+
+def checksum_refresh_transaction(root, primary, request, lease_raw, intent_raw, actor, session, stamp):
+    lease, intent = store.decode(lease_raw), store.decode(intent_raw)
+    require(sha(lease_raw) == request['leaseSha256'] and sha(intent_raw) == request['intentSha256'], 'scope_cas_changed')
+    require(not store.canonical.validate_lease(lease), 'invalid_canonical_lease')
+    require((lease['ownerActor'], lease['ownerSession']) == (actor, session), 'current_owner_required')
+    require((lease['leaseRevision'], lease['fencingToken'])
+            == (request['leaseRevision'], request['fencingToken']), 'stale_fencing')
+    require(lease['phase'] in {'claimed', 'editing', 'validating'} and not lease['publicationFrozen'], 'inactive_or_frozen_lease')
+    now = datetime.now(timezone.utc)
+    issued, heartbeat, expiry = (datetime.fromisoformat(lease[k].replace('Z', '+00:00'))
+                                 for k in ('issuedAt', 'heartbeatAt', 'expiresAt'))
+    require(issued <= heartbeat <= now < expiry, 'live_owner_required')
+    require(root.name == lease['worktreeId'] and lease['ticketId'] == request['ticket']
+            and lease['workstream'] == intent.get('workstream') == 'governance'
+            and intent.get('ticket') == request['ticket']
+            and intent.get('schema') == 'new-project.intent/v3', 'ticket_scope_mismatch')
+    match = store.WORKTREE_ID_RE.fullmatch(root.name)
+    require(match is not None and match[1] == request['ticket'], 'canonical_worktree_required')
+    branch = 'refs/heads/ticket/' + match[2] + '-' + match[3]
+    require(lease['headSha'] == request['headSha'] and lease['branchRef'] == branch
+            and store.git(root, 'symbolic-ref', 'HEAD') == branch
+            and store.git(root, 'rev-parse', 'HEAD') == request['headSha'], 'branch_or_head_changed')
+    accepted = store._accepted_repositories(primary)
+    require(lease['repositoryRef'] in accepted, 'repository_binding_mismatch')
+    old_paths = intent.get('allowedPaths')
+    require(isinstance(old_paths, list) and start.digest(old_paths) == lease['scopeHash'], 'intent_scope_unbound')
+    require(CHECKSUM_INVENTORY in old_paths, 'checksum_inventory_not_in_scope')
+    receipt_raw = raw(root / BOOTSTRAP_RECEIPT)
+    require(sha(receipt_raw) == request['bootstrapReceiptSha256'], 'bootstrap_receipt_changed')
+    receipt = store.decode(receipt_raw)
+    lock_raw = raw(root / '.governance/manifest.lock.json')
+    lock = store.decode(lock_raw)
+    standard = lock.get('standard', {})
+    require(receipt.get('schema') == 'new-project.bootstrap-adoption/v1'
+            and receipt.get('bootstrapKind') in {'legacy-scaffold', 'fresh'}
+            and receipt.get('baseSha') == request['headSha']
+            and receipt.get('commonGitDir') == store.git(root, 'rev-parse', '--path-format=absolute', '--git-common-dir')
+            and receipt.get('sourceRevision') == standard.get('sourceRevision')
+            and standard.get('sourceRepository') == 'wellmanifest/new-project'
+            and standard.get('publicationStatus') == 'published'
+            and re.fullmatch('[0-9a-f]{40}', str(standard.get('sourceRevision', ''))), 'published_bootstrap_required')
+    files = receipt.get('files', {})
+    require(isinstance(files, dict) and files.get('.governance/manifest.lock.json') == sha(lock_raw), 'bootstrap_lock_changed')
+    managed = lock.get('managedFiles')
+    require(isinstance(managed, dict) and managed, 'managed_pin_required')
+    for name, digest in managed.items():
+        require(isinstance(name, str) and not Path(name).is_absolute()
+                and '..' not in Path(name).parts, 'unsafe_managed_path')
+        require(sha(raw(root / name)) == digest, 'managed_pin_drift')
+    if receipt['bootstrapKind'] == 'legacy-scaffold':
+        start.bootstrap_scaffold_at_head(root, request['headSha'])
+    else:
+        require(not native_governance_at(root, request['headSha']), 'fresh_base_has_governance')
+    require_adoption_intent(intent, lease, request['headSha'], standard['sourceRevision'])
+    _require_uncontested_scope(root, primary, request['ticket'], request['headSha'], [CHECKSUM_INVENTORY],
+                               error_code='checksum_scope_contested')
+    adoption_paths = (set(old_paths) | set(files)) - {CHECKSUM_INVENTORY}
+    base_bytes, base_entries = verify_base_checksum_inventory(root, request['headSha'], adoption_paths)
+    require(sha(base_bytes) == request['originalChecksumsSha256'], 'original_checksums_mismatch')
+    updated = []
+    for rel_path, base_digest in base_entries:
+        current_digest = sha(_safe_repo_bytes(root, rel_path))
+        if rel_path not in adoption_paths:
+            require(current_digest == base_digest, 'unrelated_checksum_target_changed')
+            updated.append((rel_path, base_digest))
+        else:
+            updated.append((rel_path, current_digest))
+    refreshed_bytes = ''.join(f'{digest}  {rel_path}\n' for rel_path, digest in updated).encode('utf-8')
+    require(refreshed_bytes != base_bytes, 'no_adoption_checksum_changed')
+    command = {'schema': store.canonical.REQUEST_SCHEMA, 'requestId': request['requestId'] + '-checksums',
+               'leaseId': lease['leaseId'], 'action': 'heartbeat', 'expectedRevision': lease['leaseRevision'],
+               'expectedFencingToken': lease['fencingToken'], 'expectedPhase': lease['phase'],
+               'requestedBy': actor, 'idempotencyKey': request['requestId'] + ':checksums',
+               'targetHeadSha': request['headSha'], 'replacementReceiptRef': None,
+               'authorityRef': 'policy:explicit-bootstrap-checksum-refresh', 'requestedAt': stamp}
+    receipt_tx, errors = store.canonical.evaluate_transition(lease, command)
+    require(not errors, 'checksum_transition_refused')
+    lease.update(leaseRevision=receipt_tx['leaseRevision'], fencingToken=receipt_tx['fencingToken'],
+                 heartbeatAt=stamp, previousReceiptRef=receipt_tx['receiptRef'],
+                 eventSequence=lease['eventSequence'] + 1)
+    require(not store.canonical.validate_lease(lease), 'invalid_amended_lease')
+    return encoded(lease), base_bytes, refreshed_bytes, receipt_tx
+
+
+def amend_checksum_refresh(root, request_path, actor, session, *, apply=False):
+    root = Path(root).absolute()
+    registrations = start.worktrees(root)
+    _, primary, common = allocation.context(root)
+    require(root == root.resolve() == primary / '.worktrees' / root.name
+            and any(row['worktree'] == str(root) for row in registrations), 'canonical_registered_checkout_required')
+    request = checksum_refresh_request_value(Path(request_path), primary)
+    request_digest = sha(encoded({'request': request, 'actor': actor, 'session': session}))
+    operation = 'bootstrap-checksum-refresh'
+    journal_dir = primary / '.subactor/receipts' / operation
+    journal_name = request['requestId'] + '.json'
+    lease_name = root.name + '.json'
+    intent_dir = root / 'project' / request['ticket']
+    with (allocation.allocation_lock(common) if apply else nullcontext()), \
+            store.directory(primary / '.subactor/leases') as (lfd, verify_lease), \
+            store.directory(intent_dir) as (ifd, verify_intent), \
+            store.directory(root) as (rfd, verify_root):
+        with (store.lease_lock(lfd, lease_name, verify_lease) if apply else nullcontext(verify_lease)) as verify:
+            current_lease = store.read_at(lfd, lease_name, private=True)
+            current_intent = store.read_at(ifd, 'intent.json', private=True)
+            current_sums = store.read_at(rfd, CHECKSUM_INVENTORY, private=True)
+            saved = None
+            try:
+                saved = store.decode(raw(journal_dir / (journal_name + '.prepared')))
+            except FileNotFoundError:
+                pass
+            if saved is not None:
+                require(saved.get('requestSha256') == request_digest, 'request_identity_reused')
+                before_lease = base64.b64decode(saved['beforeLease'], validate=True)
+                before_intent = base64.b64decode(saved['beforeIntent'], validate=True)
+                stamp = saved['stamp']
+            else:
+                before_lease, before_intent = current_lease, current_intent
+                stamp = datetime.now(timezone.utc).isoformat(timespec='microseconds').replace('+00:00', 'Z')
+            after_lease, base_sums, refreshed_sums, transition = checksum_refresh_transaction(
+                root, primary, request, before_lease, before_intent, actor, session, stamp)
+            require(current_sums in (base_sums, refreshed_sums), 'checksum_inventory_unexpected_delta')
+            record = {'schema': f'new-project.{operation}-receipt/v1',
+                      'requestSha256': request_digest, 'stamp': stamp,
+                      'beforeLease': base64.b64encode(before_lease).decode(),
+                      'beforeIntent': base64.b64encode(before_intent).decode(),
+                      'beforeChecksumsSha256': sha(base_sums),
+                      'afterLeaseSha256': sha(after_lease),
+                      'afterChecksumsSha256': sha(refreshed_sums),
+                      'transition': transition}
+            require(saved is None or saved == record, 'prepared_transaction_changed')
+            require(current_intent == before_intent and current_lease in (before_lease, after_lease),
+                    'partial_transaction_changed')
+            if not apply:
+                return {'status': 'planned', 'path': CHECKSUM_INVENTORY,
+                        'beforeChecksumsSha256': sha(base_sums),
+                        'afterChecksumsSha256': sha(refreshed_sums),
+                        'grantsAuthority': False}
+            with store.directory(journal_dir, create=True) as (jfd, verify_journal):
+                if saved is None:
+                    store.atomic_at(jfd, journal_name + '.prepared', encoded(record), exclusive=True)
+                require(checksum_refresh_transaction(root, primary, request, before_lease, before_intent,
+                                                     actor, session, stamp)
+                        == (after_lease, base_sums, refreshed_sums, transition), 'scope_observation_changed')
+                verify(); verify_intent(); verify_root(); verify_journal()
+                require(store.read_at(lfd, lease_name, private=True) == current_lease
+                        and store.read_at(ifd, 'intent.json', private=True) == current_intent
+                        and store.read_at(rfd, CHECKSUM_INVENTORY, private=True) == current_sums,
+                        'scope_cas_changed')
+                require(store.git(root, 'rev-parse', 'HEAD') == request['headSha'], 'head_changed_before_apply')
+                if current_lease == before_lease:
+                    store.atomic_at(lfd, lease_name, after_lease)
+                if current_sums == base_sums:
+                    store.atomic_at(rfd, CHECKSUM_INVENTORY, refreshed_sums)
+                require(store.read_at(lfd, lease_name, private=True) == after_lease
+                        and store.read_at(rfd, CHECKSUM_INVENTORY, private=True) == refreshed_sums,
+                        'applied_checksums_changed')
+                verify(); verify_intent(); verify_root(); verify_journal()
+                try:
+                    require(store.read_at(jfd, journal_name) == encoded(record), 'completed_receipt_changed')
+                except FileNotFoundError:
+                    store.atomic_at(jfd, journal_name, encoded(record), exclusive=True)
+            lease = store.decode(after_lease)
+            return {'status': 'refreshed', 'ticket': request['ticket'], 'worktreePath': str(root),
+                    'receipt': str(journal_dir / journal_name), 'path': CHECKSUM_INVENTORY,
+                    'beforeChecksumsSha256': sha(base_sums),
+                    'afterChecksumsSha256': sha(refreshed_sums),
+                    'leaseRevision': lease['leaseRevision'], 'fencingToken': lease['fencingToken'],
+                    'expiresAt': lease['expiresAt'], 'grantsEditAuthority': False, 'grantsMergeAuthority': False,
+                    'writerEnvironment': {'NEW_PROJECT_WRITER_ACTOR': actor, 'NEW_PROJECT_WRITER_SESSION': session,
+                        'NEW_PROJECT_LEASE_REVISION': str(lease['leaseRevision']),
+                        'NEW_PROJECT_FENCING_TOKEN': str(lease['fencingToken'])}}
 
 
 def amend(root, request_path, actor, session, *, apply=False):
@@ -375,12 +654,20 @@ def main():
     parser.add_argument('--request', type=Path, required=True)
     parser.add_argument('--actor', required=True)
     parser.add_argument('--session', required=True)
-    parser.add_argument('--first-adoption', action='store_true',
-                        help='Reconcile installer control paths on an unmaterialized first native ticket.')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--first-adoption', action='store_true',
+                      help='Reconcile installer control paths on an unmaterialized first native ticket.')
+    mode.add_argument('--refresh-checksums', action='store_true',
+                      help='Refresh SHA256SUMS entries strictly for files inside an active first adoption.')
     parser.add_argument('--apply', action='store_true')
     args = parser.parse_args()
     try:
-        reconcile = amend_first_adoption if args.first_adoption else amend
+        if args.first_adoption:
+            reconcile = amend_first_adoption
+        elif args.refresh_checksums:
+            reconcile = amend_checksum_refresh
+        else:
+            reconcile = amend
         print(json.dumps(reconcile(args.root, args.request, args.actor, args.session, apply=args.apply), sort_keys=True))
     except (OSError, ValueError, TypeError, KeyError, PermissionError, start.ObservationError) as error:
         print('GOV-BOOTSTRAP-PACKAGING: ' + str(error), file=sys.stderr)

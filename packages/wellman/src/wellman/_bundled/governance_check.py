@@ -2624,6 +2624,90 @@ def initial_adoption_seed_paths(root: Path, base: str, revision: str,
     return seeds
 
 
+SHA256SUMS_FILE = "SHA256SUMS"
+SHA256SUMS_LINE_RE = re.compile(r"^([0-9a-f]{64})  ([^\r\n\0]+)$")
+
+
+def _parse_checksum_inventory(raw_bytes: bytes) -> list[tuple[str, str]] | None:
+    if not raw_bytes or not raw_bytes.endswith(b"\n") or b"\r" in raw_bytes or b"\0" in raw_bytes:
+        return None
+    try:
+        text = raw_bytes.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    entries: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for line in text.splitlines():
+        match = SHA256SUMS_LINE_RE.fullmatch(line)
+        if match is None:
+            return None
+        digest, rel_path = match.group(1), match.group(2)
+        parts = rel_path.split("/")
+        if (
+            not rel_path
+            or rel_path.startswith("/")
+            or "\\" in rel_path
+            or any(c in rel_path for c in "*?[")
+            or any(part in {"", ".", ".."} for part in parts)
+            or rel_path == SHA256SUMS_FILE
+            or rel_path in seen
+        ):
+            return None
+        seen.add(rel_path)
+        entries.append((rel_path, digest))
+    return entries or None
+
+
+def initial_adoption_checksum_paths(root: Path, base: str, adoption_scope: set[str]) -> set[str]:
+    """Allow an existing root SHA256SUMS only when it updates exact in-scope digests."""
+    if not isinstance(base, str) or re.fullmatch(r"[a-f0-9]{40}", base) is None:
+        return set()
+    native = [".governance/manifest.lock.json", ".governance/package-manifest.json",
+              ".governance/manifest.base.json"]
+    if git_output(root, ["ls-tree", "-z", base, "--", *native]):
+        return set()
+    sums_row = git_output(root, ["ls-tree", "-z", base, "--", SHA256SUMS_FILE])
+    if (sums_row.split(b" ", 1)[0] not in {b"100644", b"100755"}
+            or not sums_row.endswith(b"\t" + SHA256SUMS_FILE.encode("utf-8") + b"\0")):
+        return set()
+    sums_oid = sums_row.split(b" ", 2)[2].split(b"\t", 1)[0].decode("ascii")
+    base_entries = _parse_checksum_inventory(git_output(root, ["cat-file", "blob", sums_oid]))
+    if not base_entries or not any(path in adoption_scope for path, _ in base_entries):
+        return set()
+    for rel_path, base_digest in base_entries:
+        row = git_output(root, ["ls-tree", "-z", base, "--", rel_path])
+        if (row.split(b" ", 1)[0] not in {b"100644", b"100755"}
+                or not row.endswith(b"\t" + rel_path.encode("utf-8") + b"\0")):
+            return set()
+        oid = row.split(b" ", 2)[2].split(b"\t", 1)[0].decode("ascii")
+        if hashlib.sha256(git_output(root, ["cat-file", "blob", oid])).hexdigest() != base_digest:
+            return set()
+    resolved_root = root.resolve()
+    sums_path = resolved_root / SHA256SUMS_FILE
+    if sums_path.is_symlink() or not sums_path.is_file():
+        return set()
+    cand_entries = _parse_checksum_inventory(sums_path.read_bytes())
+    if not cand_entries or [p for p, _ in cand_entries] != [p for p, _ in base_entries]:
+        return set()
+    for (rel_path, base_digest), (_, cand_digest) in zip(base_entries, cand_entries):
+        target = resolved_root / rel_path
+        cur = resolved_root
+        for part in rel_path.split("/"):
+            cur = cur / part
+            if cur.is_symlink():
+                return set()
+        if not target.is_file():
+            return set()
+        actual_digest = hashlib.sha256(target.read_bytes()).hexdigest()
+        if rel_path in adoption_scope:
+            if cand_digest != actual_digest:
+                return set()
+        else:
+            if cand_digest != base_digest or actual_digest != base_digest:
+                return set()
+    return {SHA256SUMS_FILE}
+
+
 def atomic_adoption_binding_paths(
     root: Path,
     manifest: dict[str, Any],
@@ -2654,6 +2738,16 @@ def atomic_adoption_binding_paths(
                 root, delivery.get("acceptedBaseSha"), manifest))
         except (OSError, ValueError, TypeError, subprocess.SubprocessError):
             pass  # Unproven container evidence grants no cross-workstream scope.
+        try:
+            allowed_list = intent.get("allowedPaths", [])
+            adoption_scope = (
+                bindings
+                | {p for p in allowed_list if isinstance(p, str) and p != SHA256SUMS_FILE}
+            ) - {SHA256SUMS_FILE}
+            bindings.update(initial_adoption_checksum_paths(
+                root, delivery.get("acceptedBaseSha"), adoption_scope))
+        except (OSError, ValueError, TypeError, subprocess.SubprocessError):
+            pass  # Unproven checksum evidence grants no cross-workstream scope.
     return bindings
 
 

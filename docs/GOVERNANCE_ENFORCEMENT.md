@@ -136,6 +136,17 @@ instalatora. Nazwa musi mieć kształt pliku kontenerowego w katalogu głównym
 `HEAD`. Kontroler zmienia tylko intencję i lease; samo przypięcie digestów jest
 zwykłą zmianą ticketu, sprawdzaną przez bramki i niezależny przegląd (#715).
 
+Jeżeli baza pierwszej natywnej adopcji posiada już plik `SHA256SUMS`, który
+obejmuje co najmniej jeden plik z zakresu tej adopcji, `bootstrap_packaging_scope.py`
+pozwala dołączyć `SHA256SUMS` do zakresu oraz odświeżyć jego wpisy trybem
+`--refresh-checksums` (schemat `new-project.bootstrap-checksum-refresh/v1`).
+Kontroler i `governance_check.py` (fail-closed) akceptują zmianę wyłącznie wtedy,
+gdy lista i kolejność ścieżek pozostają identyczne jak w bazie, każdy wpis
+spoza zakresu adopcji zachowuje pierwotny digest, wpisy w zakresie dokładnie
+odpowiadają bieżącym plikom regularnym, a żaden cel ani sam `SHA256SUMS` nie
+jest symlinkiem. Zmiany niepowiązane, brakujące/nadmiarowe/przestawione wiersze,
+niepoprawny format lub nieaktualny CAS/lease są odrzucane.
+
 Tylko `IN_PROGRESS` oznacza aktywnego właściciela implementacji i rezerwuje
 workstream oraz `allowedPaths`. `BACKLOG`, `PLAN` i `BLOCKED` zachowują plan,
 zależności i dowody, ale nie blokują kolejki. Przed zmianą kodu taki ticket musi
