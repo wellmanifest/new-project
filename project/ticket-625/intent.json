@@ -1,0 +1,87 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-625",
+  "summary": "Preview one released delivery worktree for an owner handoff without pruning its peers",
+  "workstream": "governance",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P1",
+    "origin": "regression"
+  },
+  "allowedPaths": [
+    "project/ticket-625/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "scripts/prune_merged_worktrees.py",
+    "tests/prune_merged_worktrees_test.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "643ca8380dcba581f95dbea67e4fab8d2b0f2d22",
+    "targetBranch": "main",
+    "outcome": "Preview one released delivery worktree for an owner handoff without pruning its peers",
+    "nonGoals": [
+      "Out-of-scope changes outside the declared ticket paths."
+    ],
+    "complexity": "XS",
+    "estimatedMinutes": 10,
+    "budgets": {
+      "maxImplementationFiles": 30,
+      "maxAffectedComponents": 3,
+      "maxPublicInterfaceChanges": 3,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Bounded delivery scaffold for ticket-625 (governance); refine before implementation if scope expands.",
+      "components": [
+        {
+          "name": "governance",
+          "paths": [
+            "scripts/prune_merged_worktrees.py",
+            "tests/prune_merged_worktrees_test.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Restore accepted base 643ca8380dcba581f95dbea67e4fab8d2b0f2d22; revert pull request if verification fails."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "./project/governance-check.sh"
+        ],
+        "evidence": "Add an explicit single-worktree preview to the existing native CLI. Require dry-run and one exact canonical ticket worktree ID. Reject malformed, missing, ambiguous, locked, unregistered, or noncanonical selectors without falling through to a fleet operation. Do not inspect other checkout contents, act on guessed paths or create locks. Keep the existing unfiltered behavior intact. (verified with governance gate)."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "./project/governance-check.sh"
+        ],
+        "evidence": "For a clean, inactive canonical checkout require a matching terminal lease and verified merged receipt. Bind the report to the ticket, exact branch and head, target ref and commit, lease digest and terminal evidence. Report whether separate owner review is possible. Keep dirty, busy, stale, changed, inconsistent or uncertain cases blocked. An observation never grants cleanup, write, handoff, or publication authority. (verified with governance gate)."
+      },
+      {
+        "criterion": "AC-03",
+        "commands": [
+          "./project/governance-check.sh"
+        ],
+        "evidence": "Exercise real isolated Git fixtures, including an independently verified squash followed by later edits, multiple eligible peers, hidden files, changed evidence and mismatched identity. Demonstrate unchanged refs, worktrees, lease and receipt data. Run the existing pruning and governance checks. No application of cleanup on live projects. (verified with governance gate)."
+      }
+    ]
+  }
+}
